@@ -46,6 +46,15 @@ $env:JUNO_HOME = "$env:TEMP\juno-scratch"; mvn javafx:run
 - Spec wrong, ambiguous or impossible → stop and ask. Record decisions the spec didn't make in `docs/design.md`.
 - Don't push.
 
+## Still to do (pick these up when the user asks)
+- **Live check of v3 against the real Claude Code:** never run, because the scratch config's login had expired. Ask the
+  user to log in again (`$env:CLAUDE_CONFIG_DIR = "$env:TEMP\juno-manual\claude"; & "C:\Users\vph66\.local\bin\claude.exe"`,
+  then `/login`), then run `juno.runtime.LiveCheck` (plain task with a permission prompt, typing mid-turn, `/assign`
+  and the report to Juno, a link and a message, Juno collecting reports).
+- **GitLab:** nothing has ever run against a real GitLab (tool names come from its documentation). Needs a sandbox
+  project and both tokens from the user.
+- The rest of the unverified list is in `docs/design.md` §13.
+
 ## Checking things (notes for Claude)
 - Real window checks: `juno.ui.ScreenshotTool <output dir>` (board, output, agent editor, settings pages) and
   `juno.ui.FoldersScreens <scratch dir> <output dir>` (the Folders view), run with
