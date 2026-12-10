@@ -162,7 +162,7 @@ class CommsTest {
             Agent bob = t.agent("bob"), jim = t.agent("jim");
             t.rt.orchestration().linkByUser(bob, "jim", true);
             t.rt.delete(bob);
-            assertTrue(t.rt.orchestration().linkedTo(jim).isEmpty());
+            assertEquals(List.of(t.rt.juno()), t.rt.orchestration().contacts(jim));
             assertTrue(jim.notices.stream().anyMatch(n -> n.contains("bob was deleted")));
         }
     }

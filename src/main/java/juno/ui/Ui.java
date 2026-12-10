@@ -4,7 +4,6 @@ import java.io.File;
 import java.util.List;
 import java.util.Optional;
 import javafx.application.Platform;
-import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Alert;
@@ -76,11 +75,6 @@ public final class Ui {
         return h;
     }
 
-    public static VBox column(double gap, Node... nodes) {
-        VBox v = new VBox(gap, nodes);
-        v.setPadding(new Insets(12));
-        return v;
-    }
 
     public static Node withTip(Node node, String tip) {
         if (tip != null && !tip.isBlank()) {

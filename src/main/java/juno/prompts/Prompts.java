@@ -27,29 +27,6 @@ public final class Prompts {
         }
     }
 
-    /** Every built-in prompt file, as paths relative to the prompts folder (e.g. {@code tools/report.md}). */
-    public static java.util.List<String> listAll() {
-        try {
-            java.net.URI uri = Prompts.class.getResource(BASE).toURI();
-            if ("jar".equals(uri.getScheme())) {
-                try (java.nio.file.FileSystem fs = java.nio.file.FileSystems.newFileSystem(uri, Map.of())) {
-                    return walk(fs.getPath(BASE));
-                }
-            }
-            return walk(java.nio.file.Path.of(uri));
-        } catch (IOException | java.net.URISyntaxException e) {
-            throw new UncheckedIOException(new IOException(e));
-        }
-    }
-
-    private static java.util.List<String> walk(java.nio.file.Path root) throws IOException {
-        try (var s = java.nio.file.Files.walk(root)) {
-            return s.filter(java.nio.file.Files::isRegularFile)
-                    .map(p -> root.relativize(p).toString().replace('\\', '/'))
-                    .filter(n -> n.endsWith(".md")).sorted().toList();
-        }
-    }
-
     /** A file's {@code ## key} sections, in order; text before the first heading is documentation. */
     public static Map<String, String> sections(String text) {
         Map<String, String> out = new LinkedHashMap<>();

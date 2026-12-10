@@ -2,7 +2,6 @@ package juno;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -48,17 +47,6 @@ class PermissionRulesTest {
         assertTrue(PermissionRules.allows(List.of("Bash(npm install:*)", "Bash(npm test:*)"), "Bash",
                 bash("npm install && npm test"), FOLDER));
         assertTrue(PermissionRules.allows(rules, "Bash", bash("npm install \"a && b\""), FOLDER), "quoted && isn't a split");
-    }
-
-    @Test
-    void disallowedMatchesAnyPart() {
-        List<String> deny = List.of("Bash(git push --force:*)", "Bash(gh:*)", "Edit");
-        assertEquals("Bash(gh:*)", PermissionRules.refusedBy(deny, "Bash", bash("git status; gh pr merge 1"), FOLDER));
-        assertEquals("Bash(git push --force:*)",
-                PermissionRules.refusedBy(deny, "Bash", bash("git push --force origin x"), FOLDER));
-        assertNull(PermissionRules.refusedBy(deny, "Bash", bash("git push origin x"), FOLDER));
-        assertEquals("Edit", PermissionRules.refusedBy(deny, "Write", file("C:/work/repo/a.txt"), FOLDER),
-                "Edit covers every file-editing tool");
     }
 
     @Test

@@ -9,7 +9,6 @@ import juno.provider.AgentEvent;
 import juno.provider.Provider;
 import juno.provider.claude.ClaudeCodeProvider;
 import juno.provider.claude.ClaudeStreamParser;
-import juno.store.JunoHome;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;

@@ -6,7 +6,6 @@ import juno.model.Settings;
 import juno.model.SkillPack;
 import juno.skills.SkillLibrary;
 import juno.store.JunoHome;
-import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;

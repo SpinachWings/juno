@@ -314,18 +314,6 @@ public final class Orchestration {
         guard.forget(a.id);
     }
 
-    /** The agents linked to {@code a}, by name (for its pane's "can talk to" line). */
-    public List<Agent> linkedTo(Agent a) {
-        synchronized (rt) {
-            List<Agent> out = new ArrayList<>();
-            for (String id : store.links().of(a.id)) {
-                LiveAgent l = rt.live(id);
-                if (l != null) out.add(l.agent);
-            }
-            return out;
-        }
-    }
-
     private static String result(String file, String key, Map<String, ?> values) {
         return AgentPrompts.result(file, key, values);
     }

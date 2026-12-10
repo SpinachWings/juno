@@ -33,18 +33,15 @@ class PromptsAndCommandsTest {
 
     @Test
     void everyPromptFileIsUsedAndRenders() {
-        List<String> all = Prompts.listAll();
-        assertTrue(all.containsAll(List.of("agent.md", "juno.md", "resume-recap.md", "commands/checkforcomments.md",
-                "commands/checkformergeconflicts.md", "wrappers/report-request.md", "tools/request_report.md")), all.toString());
+        for (String f : List.of("agent.md", "juno.md", "resume-recap.md", "wrappers/report-request.md")) {
+            assertFalse(Prompts.load(f).isBlank(), f);
+        }
         Agent a = new Agent();
         a.name = "bob";
         assertTrue(AgentPrompts.command("checkforcomments", a, "only #42").endsWith("only #42"));
         assertTrue(AgentPrompts.command("checkformergeconflicts", a, "").contains("merge conflicts"));
         assertTrue(AgentPrompts.wrapper("task", Map.of("task", "x", "by_user", false)).startsWith("[Task from Juno]"));
         assertTrue(AgentPrompts.wrapper("link", "opened", Map.of("other", "jim")).contains("jim"));
-        for (String f : all) {
-            if (f.startsWith("tools/")) assertTrue(f.endsWith(".md"));
-        }
     }
 
     @Test

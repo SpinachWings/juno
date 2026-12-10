@@ -1,23 +1,23 @@
-# Juno v2
+# Juno v3
 
-Desktop orchestrator for coding agents. The spec is `docs/design.md` (§13 says what is verified and what is not); `README.md` is for users on GitHub only.
-Built on the `v2` branch.
+A light desktop wrapper around Claude Code. The spec is `docs/design.md` (§13 says what is verified and what is not);
+`README.md` is for users on GitHub only. Built on the `v3` branch.
 
 ## Conventions
 - Java 27, JavaFX 27, Maven, Jackson. RichTextFX, commonmark-java, java-keyring (design §2). Windows first;
-  macOS/Linux should work.
-- Package layout (design §10), root `juno`:
-  - `app`: JavaFX entry point, main window, toolbar, board/folders/PRs toggle
-  - `model`: profiles, projects, keys, agents, links, settings (plain data, JSON)
-  - `store`: `~/.juno` persistence: settings, agents, journals, logs
-  - `provider`: `Provider` interface + `AgentEvent` types; `provider.claude`: `ClaudeCodeProvider` (command line,
-    stream-json parser, hook installer, MCP config)
-  - `runtime`: `AgentRuntime`, `AgentProcess`, `Journal`
-  - `comms`: `JunoMcpServer`, links, delegation/approvals, reports, loop guard, host MCP proxy rules
-  - `git`: git environment and credential helper for agents, `/diff`
+  macOS/Linux should work. Standard Maven layout, root package `juno` (design §10):
+  - `app`: JavaFX entry point, main window, toolbar
+  - `model`: agents, keys, settings, board layout, PR entries (plain data, JSON)
+  - `store`: `~/.juno` persistence; folder trees, symbol search
+  - `provider`: `Provider` interface + `AgentEvent` types; `provider.claude`: command line, stream-json parser, version
+  - `runtime`: `AgentRuntime`, `AgentProcess`, `Journal`, `Orchestration` (links, tasks, reports), commands, host access
+  - `comms`: `JunoMcpServer`, links, loop guard, permission rules, host MCP client and REST checks
+  - `git`: git helpers (credential helper environment, worktrees, line changes)
   - `prompts`: built-in prompt templates (§11)
-  - `skills`: skill library, bundled packs, per-agent plugin folders
-  - `ui`: board, panes, output blocks, setup form/options menu, settings tabs, Folders view, PRs tab, filter list
+  - `skills`: skill library and bundled packs
+  - `ui`: board, panes and output, agent editor, inbox, agent list, settings pages, Folders view, PRs tab
+- Keep it a light wrapper: agents are plain Claude Code. New behaviour on top of Claude Code needs a reason in the
+  design doc.
 - All data under `~/.juno`, overridable with `JUNO_HOME`. Every write is atomic (temp file + move).
 - Tokens are never logged, shown in full, or put in prompts.
 - All text sent to agents lives in `src/main/resources/juno/prompts/` (format in its `README.md`), never inline in Java.
@@ -47,11 +47,12 @@ $env:JUNO_HOME = "$env:TEMP\juno-scratch"; mvn javafx:run
 - Don't push.
 
 ## Checking things (notes for Claude)
-- Real window checks use the drivers in `src/test/java/juno/ui` (`BoardScreens`, `JunoScreens`, `FoldersScreens`,
-  `AgentScreens`, `ScreenshotTool`): `java -cp "target/classes;target/test-classes;<mvn dependency:build-classpath>"
-  juno.ui.<Driver> <scratch dir> <output dir> [scenario]` writes a PNG per step. Real-agent checks run haiku at low
-  effort with a scratch `JUNO_HOME` and a scratch `CLAUDE_CONFIG_DIR` (the user logs in there once with `claude` and
-  `/login`; never copy their credentials).
+- Real window checks: `juno.ui.ScreenshotTool <output dir>` (board, output, agent editor, settings pages) and
+  `juno.ui.FoldersScreens <scratch dir> <output dir>` (the Folders view), run with
+  `java -cp "target/classes;target/test-classes;<mvn dependency:build-classpath>"`; each writes a PNG per step.
+  Real-CLI checks: `juno.runtime.LiveCheck <scratch dir> [claude path]`, haiku at low effort, with a scratch
+  `JUNO_HOME` and a scratch `CLAUDE_CONFIG_DIR` (the user logs in there once with `claude` and `/login`; never copy
+  their credentials).
 - In Git Bash set `MSYS_NO_PATHCONV=1` when passing a leading-slash argument such as `/help` to a driver, or it is
   turned into a Windows path. `claude` may not be on the user's PowerShell `PATH`; the full path goes in Settings.
 - GitHub host checks need a sandbox repository and a throwaway token, both supplied by the user for the run. Pass the

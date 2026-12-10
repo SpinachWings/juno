@@ -46,19 +46,6 @@ public final class PermissionRules {
         return rules.stream().anyMatch(r -> matches(r, tool, input, null, folder));
     }
 
-    /** The first rule that refuses the call (any part of a compound command), or null. */
-    public static String refusedBy(List<String> rules, String tool, JsonNode input, Path folder) {
-        for (String r : rules) {
-            if (tool.equals("Bash")) {
-                for (String part : commandParts(input.path("command").asText(""))) {
-                    if (matches(r, tool, input, part, folder)) return r;
-                }
-            } else if (matches(r, tool, input, null, folder)) {
-                return r;
-            }
-        }
-        return null;
-    }
 
     static boolean matches(String rule, String tool, JsonNode input, String commandPart, Path folder) {
         String r = rule.strip();

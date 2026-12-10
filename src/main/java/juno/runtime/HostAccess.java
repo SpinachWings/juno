@@ -146,10 +146,6 @@ public final class HostAccess {
         return env;
     }
 
-    /** What the launch notes down, to restart when the agent's keys change. */
-    String fingerprint(Agent a) {
-        return a.githubKeyId + "/" + a.gitlabKeyId;
-    }
 
     /** Git's question about a host, answered from the agent's key for it; "" means no. */
     String gitCredential(String agentId, String request) {
