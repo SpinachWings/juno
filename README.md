@@ -8,8 +8,8 @@ On top of that Juno adds:
 - **Juno**, an orchestrator agent that hands tasks to the others, collects their reports and links them when you ask.
 - **`/checkforcomments`** and **`/checkformergeconflicts`** for the review comments and merge conflicts of a branch's
   PR/MR, one decision at a time.
-- A **Folders** view to browse and edit your notes and code beside the agents, and a **PRs** tab with the PRs/MRs your
-  agents opened.
+- A **Folders** view to browse and edit your notes and code beside the agents, a **PRs** tab with the PRs/MRs your
+  agents opened, and an **Archived** tab for agents you've taken off the board (restore them with their conversation).
 
 ## Requirements
 
@@ -54,7 +54,7 @@ everything below in more detail.
 | `/assign <name> <task>` | Juno | Give an agent a task; its report comes back to Juno |
 | `/report <name>` or `/report all` | Juno | Ask agents where they stand |
 
-- **Folders:** add any folders (notes, a project, your dev directory). Copy and paste files, Ctrl+click a name to jump to
+- **Folders:** add any folders (notes, a project, your dev directory). Cut, copy and paste files, Ctrl+click a name to jump to
   its declaration, see lines changed since the last commit, switch between git worktrees, zoom with Ctrl + / Ctrl −.
 - **Keys:** a GitHub or GitLab token per key, kept in your OS keyring. Give one to an agent and it uses that account
   for git and PRs; without one it uses your own git setup, like Claude Code.
@@ -63,8 +63,8 @@ everything below in more detail.
 ## Where data lives
 
 Everything is under `~/.juno` (or `JUNO_HOME`), and every write is atomic: `settings.json` (keys as references only,
-skill packs, listed folders), `agents/<id>/` (each agent's state, journals and logs), `layout.json`, `folders.json`,
-`comms.json` (links), `prs.json` and `skills/`. Juno never changes your git config or branches.
+skill packs, listed folders), `agents/<id>/` (each agent's state, journals and logs), `archive/<id>/` (archived
+agents), `layout.json`, `folders.json`, `comms.json` (links), `prs.json` and `skills/`. Juno never changes your git config or branches.
 
 ## License
 

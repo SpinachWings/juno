@@ -209,4 +209,28 @@ class RuntimeTest {
             assertTrue(Files.isDirectory(Path.of(bob.folders.get(0))), "its folders are never touched");
         }
     }
+
+    @Test
+    void anArchivedAgentComesBackWithItsConversation() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            t.rt.send(bob, "one", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            String session = bob.sessionId;
+            String reply = t.rt.live(bob.id).lastReply;
+            assertNull(t.rt.archive(bob));
+            assertNull(t.rt.live(bob.id));
+            assertTrue(Files.isDirectory(t.home.archivedAgentDir(bob.id)));
+            assertFalse(Files.exists(t.home.agentDir(bob.id)));
+            assertThrows(IllegalArgumentException.class, () -> t.agent("bob"), "an archived agent keeps its name");
+            assertEquals(reply, t.rt.lastReply(t.rt.archived().get(0)));
+
+            assertNull(t.rt.restore(bob.id));
+            assertTrue(t.rt.archived().isEmpty());
+            Agent back = t.rt.live(bob.id).agent;
+            assertEquals(session, back.sessionId);
+            assertEquals(0, back.archivedAt);
+            assertFalse(t.rt.live(bob.id).history().isEmpty());
+        }
+    }
 }

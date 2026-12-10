@@ -1,6 +1,14 @@
 Check the review comments on the PR/MR for your branch. Nothing changes until I've decided on every comment.
 
-1. Find the open PR/MR for your current branch with the host's MCP tools. If there is none, say so and stop.
+1. Find the PR/MR for your current branch:
+   - Check the repository has a remote (`git remote -v`). If it has none, say so and stop.
+   - Look it up with the host's MCP tools if you have them; otherwise with `gh` (GitHub) or `glab` (GitLab) if
+     installed and signed in.
+   - If you have neither the host's MCP tools nor a working `gh`/`glab`, say so: I can add a key to this agent, or
+     install and sign in to `gh`/`glab`. Then ask me for the PR/MR link.
+   - If you looked and found no open PR/MR for the branch, ask me for its link instead of stopping. Stop only if I
+     say there is none.
+   If you can't read the PR/MR's comments even with the link, say so and stop.
 2. Fetch every unresolved review thread on it, people's and agents'. An agent's comment starts with
    "🤖 <name>:". Leave out threads whose latest comment is your own reply, and list them at the end as
    "already answered".

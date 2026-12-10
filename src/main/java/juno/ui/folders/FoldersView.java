@@ -118,8 +118,10 @@ public final class FoldersView {
     private final Map<Path, List<Git.Worktree>> worktrees = new ConcurrentHashMap<>();
     private final javafx.animation.Timeline worktreeScan = new javafx.animation.Timeline(
             new javafx.animation.KeyFrame(javafx.util.Duration.seconds(10), e -> scanWorktrees()));
-    /** What Ctrl+C or Copy took: a file or folder, pasted with Ctrl+V or Paste. */
+    /** What Ctrl+C / Ctrl+X (or Copy / Cut) took: a file or folder, pasted with Ctrl+V or Paste. */
     private Path copied;
+    /** Whether {@link #copied} was cut: pasting moves it, and it shows faded until then. */
+    private boolean cutting;
     private AgentPane lent;
     private boolean showing;
     private boolean updating;
@@ -139,8 +141,7 @@ public final class FoldersView {
         Label besideLabel = new Label("Agent beside the files");
         Ui.withTip(besideLabel, "Shows that agent's pane here, the same pane that stays on the board: same output, same "
                 + "input. Back on the board it returns to its cell.");
-        Label hint = Ui.dim("Ctrl + / Ctrl - text size · Ctrl+click a name to go to its declaration");
-        HBox bar = new HBox(10, hint, Ui.grow(), besideLabel, beside);
+        HBox bar = new HBox(10, Ui.grow(), besideLabel, beside);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setPadding(new Insets(6, 10, 6, 10));
         bar.getStyleClass().add("folders-bar");
@@ -159,6 +160,7 @@ public final class FoldersView {
         tree.setCellFactory(tv -> new ItemCell());
         tree.setOnKeyPressed(e -> {
             if (e.isShortcutDown() && e.getCode() == KeyCode.C) copy(selectedItem());
+            else if (e.isShortcutDown() && e.getCode() == KeyCode.X) cut(selectedItem());
             else if (e.isShortcutDown() && e.getCode() == KeyCode.V) paste(selectedItem());
             else if (e.getCode() == KeyCode.ENTER) openSelected();
             else if (e.getCode() == KeyCode.DELETE) delete(selectedItem());
@@ -414,24 +416,47 @@ public final class FoldersView {
         ctx.save();
     }
 
-    // ---------------------------------------------------------------- copy and paste
+    // ---------------------------------------------------------------- copy, cut and paste
 
     /** Ctrl+C: a file or folder (not a listed folder itself); also on the system clipboard as a file. */
     private void copy(Item e) {
         if (e == null || e.top()) return;
         copied = e.absolute();
+        cutting = false;
+        tree.refresh();
         javafx.scene.input.ClipboardContent cc = new javafx.scene.input.ClipboardContent();
         cc.putFiles(List.of(copied.toFile()));
         cc.putString(copied.toString());
         javafx.scene.input.Clipboard.getSystemClipboard().setContent(cc);
     }
 
-    /** Ctrl+V: a copy of what was copied (here, or files copied elsewhere) into the selected folder. */
+    /**
+     * Ctrl+X: a file or folder to move with the next paste. Kept here only (the system clipboard is cleared of files,
+     * so a paste elsewhere doesn't copy it); it shows faded until pasted.
+     */
+    private void cut(Item e) {
+        if (e == null || e.top()) return;
+        copied = e.absolute();
+        cutting = true;
+        javafx.scene.input.ClipboardContent cc = new javafx.scene.input.ClipboardContent();
+        cc.putString(copied.toString());
+        javafx.scene.input.Clipboard.getSystemClipboard().setContent(cc);
+        tree.refresh();
+    }
+
+    /**
+     * Ctrl+V: what was cut moves into the selected folder (copied then deleted when it's in another listed folder);
+     * otherwise a copy of what was copied (here, or files copied elsewhere).
+     */
     private void paste(Item target) {
         Item into = target == null ? null : folderOf(target);
         if (into == null) return;
-        List<Path> sources = new ArrayList<>();
         var clip = javafx.scene.input.Clipboard.getSystemClipboard();
+        if (cutting && copied != null && !clip.hasFiles()) {
+            pasteCut(into);
+            return;
+        }
+        List<Path> sources = new ArrayList<>();
         if (clip.hasFiles()) clip.getFiles().forEach(f -> sources.add(f.toPath()));
         else if (copied != null) sources.add(copied);
         if (sources.isEmpty()) return;
@@ -443,6 +468,39 @@ public final class FoldersView {
         }
         refresh();
         if (last != null) select(into.tree().root().resolve(last));
+    }
+
+    private void pasteCut(Item into) {
+        Path source = copied;
+        FolderTree from = treeFor(source);
+        flush();
+        try {
+            if (from == into.tree()) {
+                String rel = relative(from, source);
+                Item moving = new Item(from, rel, source.getFileName().toString(), from.isFolder(rel));
+                String to = from.move(rel, into.path());
+                retarget(moving, to);
+            } else {
+                String to = into.tree().paste(source, into.path());
+                if (from != null) from.delete(relative(from, source));
+                else deleteOutside(source);
+                select(into.tree().root().resolve(to));
+            }
+            copied = null;
+            cutting = false;
+        } catch (FolderTree.FolderException ex) {
+            Ui.error(window(), "Folders", ex.getMessage());
+        }
+        refresh();
+    }
+
+    /** A cut item whose folder was since removed from the list: deleted after the copy. */
+    private static void deleteOutside(Path p) {
+        try (var walk = java.nio.file.Files.walk(p)) {
+            for (Path x : walk.sorted(java.util.Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(x);
+        } catch (java.io.IOException e) {
+            throw new FolderTree.FolderException("Couldn't remove " + p.getFileName() + " after copying it: " + e.getMessage());
+        }
     }
 
     // ---------------------------------------------------------------- worktrees
@@ -628,35 +686,6 @@ public final class FoldersView {
         }
     }
 
-    private void moveTo(Item e) {
-        if (e == null || e.top()) return;
-        String topLabel = "(top of " + label(e.tree()) + ")";
-        List<String> folders = new ArrayList<>();
-        folders.add(topLabel);
-        collectFolders(findRow(e.tree()), e, folders);
-        ChoiceDialog<String> d = new ChoiceDialog<>(topLabel, folders);
-        d.setTitle("Move");
-        d.setHeaderText("Move " + e.name() + " into:");
-        style(d);
-        d.initOwner(window());
-        d.showAndWait().ifPresent(choice -> move(e, choice.equals(topLabel) ? "" : choice));
-    }
-
-    private TreeItem<Item> findRow(FolderTree t) {
-        for (TreeItem<Item> c : tree.getRoot().getChildren()) if (c.getValue().tree() == t) return c;
-        return tree.getRoot();
-    }
-
-    private void collectFolders(TreeItem<Item> it, Item moving, List<String> out) {
-        for (TreeItem<Item> c : it.getChildren()) {
-            Item v = c.getValue();
-            if (!v.folder()) continue;
-            if (v.path().equals(moving.path()) || v.path().startsWith(moving.path() + "/")) continue;
-            out.add(v.path());
-            collectFolders(c, moving, out);
-        }
-    }
-
     private void delete(Item e) {
         if (e == null || e.top()) return;
         String what = e.folder()
@@ -784,8 +813,6 @@ public final class FoldersView {
             newFolder.setOnAction(e -> { if (getItem() != null) create(true, folderOf(getItem())); });
             MenuItem rename = new MenuItem("Rename");
             rename.setOnAction(e -> rename(getItem()));
-            MenuItem move = new MenuItem("Move to…");
-            move.setOnAction(e -> moveTo(getItem()));
             MenuItem delete = new MenuItem("Delete…");
             delete.setOnAction(e -> delete(getItem()));
             MenuItem up = new MenuItem("Move up the list");
@@ -796,16 +823,18 @@ public final class FoldersView {
             remove.setOnAction(e -> { if (getItem() != null) removeFolder(getItem().tree()); });
             MenuItem copyItem = new MenuItem("Copy");
             copyItem.setOnAction(e -> copy(getItem()));
+            MenuItem cutItem = new MenuItem("Cut");
+            cutItem.setOnAction(e -> cut(getItem()));
             MenuItem pasteItem = new MenuItem("Paste");
             pasteItem.setOnAction(e -> paste(getItem()));
-            ContextMenu menu = new ContextMenu(open, newFile, newFolder, copyItem, pasteItem, rename, move, delete,
+            ContextMenu menu = new ContextMenu(open, newFile, newFolder, cutItem, copyItem, pasteItem, rename, delete,
                     new SeparatorMenuItem(), up, down, remove);
             menu.setOnShowing(e -> {
                 Item v = getItem();
                 boolean top = v == null || v.top();
                 open.setVisible(v != null && !v.folder());
                 rename.setVisible(!top);
-                move.setVisible(!top);
+                cutItem.setVisible(!top);
                 delete.setVisible(!top);
                 copyItem.setVisible(!top);
                 pasteItem.setDisable(copied == null && !javafx.scene.input.Clipboard.getSystemClipboard().hasFiles());
@@ -869,7 +898,7 @@ public final class FoldersView {
         @Override
         protected void updateItem(Item v, boolean empty) {
             super.updateItem(v, empty);
-            getStyleClass().removeAll("folders-folder", "folders-top", "folders-top-first");
+            getStyleClass().removeAll("folders-folder", "folders-top", "folders-top-first", "folders-cut");
             setGraphic(null);
             if (empty || v == null) {
                 setText(null);
@@ -880,6 +909,7 @@ public final class FoldersView {
             setText(v.folder() ? v.name() + "/" + (missing ? " (missing)" : "") : v.name());
             setTooltip(new Tooltip(v.absolute().toString()));
             if (v.folder()) getStyleClass().add("folders-folder");
+            if (cutting && v.absolute().equals(copied)) getStyleClass().add("folders-cut");
             if (v.top()) {
                 // Each listed folder starts a section of its own, with a line above all but the first.
                 boolean first = getTreeItem() != null && tree.getRoot().getChildren().indexOf(getTreeItem()) == 0;

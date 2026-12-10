@@ -235,6 +235,29 @@ public final class FoldersScreens {
         Thread.sleep(500);
         System.out.println("pasted: " + Files.exists(notes.resolve("projects/ideas.md")));
         shot("17-pasted");
+
+        // Cut a note (it fades) and paste it into the other listed folder: it moves.
+        run(() -> tree().getSelectionModel().select(find(tree().getRoot(), notes.resolve("projects/ideas.md"))));
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.X, false, true, false, false)));
+        Thread.sleep(300);
+        boolean[] faded = new boolean[1];
+        run(() -> faded[0] = !tree().lookupAll(".folders-cut").isEmpty());
+        System.out.println("cut item faded: " + faded[0]);
+        shot("18-cut");
+        run(() -> tree().getSelectionModel().select(find(tree().getRoot(), repo.resolve("src"))));
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.V, false, true, false, false)));
+        Thread.sleep(500);
+        System.out.println("cut moved across folders: " + (Files.exists(repo.resolve("src/ideas.md"))
+                && !Files.exists(notes.resolve("projects/ideas.md"))));
+        // And within one folder.
+        run(() -> tree().getSelectionModel().select(find(tree().getRoot(), repo.resolve("src/ideas.md"))));
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.X, false, true, false, false)));
+        run(() -> tree().getSelectionModel().select(find(tree().getRoot(), repo)));
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.V, false, true, false, false)));
+        Thread.sleep(500);
+        System.out.println("cut moved within a folder: " + (Files.exists(repo.resolve("ideas.md"))
+                && !Files.exists(repo.resolve("src/ideas.md"))));
+        shot("19-cut-pasted");
         System.out.println("conflict left the disk alone: " + Files.readString(notes.resolve("todo.txt")).contains("again"));
 
         ctx.runtime.shutdown();

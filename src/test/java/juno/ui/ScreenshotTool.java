@@ -78,6 +78,26 @@ public final class ScreenshotTool {
         Thread.sleep(2000);
         shot("main", Stage.getWindows().get(0));
 
+        // Archive an agent, look at the Archived tab, restore it.
+        Path jimFolder = Files.createDirectories(out.resolve("jim-work"));
+        Agent jim = ctx.runtime.create(new juno.runtime.AgentRuntime.AgentSetup("jim", null,
+                List.of(jimFolder.toString()), "", "", null, null));
+        Thread.sleep(500);
+        System.out.println("archived: " + (ctx.runtime.archive(jim) == null));
+        Thread.sleep(500);
+        run(() -> toggle(window[0], "Archived").fire());
+        Thread.sleep(800);
+        shot("archived", Stage.getWindows().get(0));
+        run(() -> {
+            for (javafx.scene.Node n : window[0].root().lookupAll(".button"))
+                if (n instanceof javafx.scene.control.Button b && "Restore".equals(b.getText())) b.fire();
+        });
+        Thread.sleep(800);
+        System.out.println("restored: " + ctx.runtime.byName("jim").isPresent());
+        run(() -> toggle(window[0], "Board").fire());
+        Thread.sleep(800);
+        shot("board-after-restore", Stage.getWindows().get(0));
+
         Agent bob = ctx.runtime.byName("bob").orElseThrow();
         Platform.runLater(() -> AgentEditor.create(ctx, null, List.of()));
         Thread.sleep(1200);
@@ -137,6 +157,12 @@ public final class ScreenshotTool {
             j.append(e);
         }
         j.close();
+    }
+
+    private static javafx.scene.control.ToggleButton toggle(MainWindow w, String text) {
+        for (javafx.scene.Node n : w.root().lookupAll(".toggle-button"))
+            if (n instanceof javafx.scene.control.ToggleButton t && text.equals(t.getText())) return t;
+        throw new IllegalStateException("no toggle " + text);
     }
 
     private static void run(Runnable r) throws Exception {

@@ -42,7 +42,7 @@ public final class AboutTab extends ScrollPane {
         bullet("Double-click a top bar (or ⤢) to fill the board; Esc restores it. ✕ hides an agent: it keeps running, and "
                 + "the Agents list shows it again.");
         bullet("⋯ opens the agent's settings: name, colour, folders, model, effort, GitHub/GitLab key, the rules you "
-                + "always allowed, and Delete.");
+                + "always allowed, and Archive.");
         bullet("The Inbox lists what waits for you: permission requests, failures and interruptions. The meter at the top "
                 + "right shows your Claude plan's usage limits.");
 
@@ -94,7 +94,8 @@ public final class AboutTab extends ScrollPane {
         section("Folders");
         bullet("+ Folder adds any folder: notes, a project, your whole dev directory. Expand and collapse them, re-order "
                 + "them with ↑ / ↓ or by dragging, and remove them from the list (nothing on disk is deleted).");
-        bullet("Copy (Ctrl+C) and paste (Ctrl+V) files and folders in the tree, also from the right-click menu.");
+        bullet("Cut (Ctrl+X), copy (Ctrl+C) and paste (Ctrl+V) files and folders in the tree, also from the right-click "
+                + "menu. A cut item fades until you paste it somewhere; dragging also moves files within a folder.");
         bullet("Files open in tabs and save themselves. Ctrl + and Ctrl - change the text size, Ctrl 0 resets it. "
                 + "Markdown is formatted; lines changed since the last commit are marked in the margin.");
         bullet("Ctrl+click a name (a class, method or function) to jump to where it's declared, as in IntelliJ.");
@@ -104,6 +105,11 @@ public final class AboutTab extends ScrollPane {
         section("PRs");
         text("The PRs/MRs your agents opened through their key, newest first, with Open, Copy link and Close. Closing an "
                 + "entry never touches the PR/MR itself. Pushing and opening PRs is up to you and the agent, as in Claude Code.");
+
+        section("Archived");
+        text("Archiving an agent (⋯ → Archive agent…) takes it off the board and keeps its conversation. The Archived tab "
+                + "lists them: Restore puts one back where it left off; Delete… removes it for good, and its Claude Code "
+                + "transcripts too if you choose.");
 
         section("Keys");
         text("A key is a GitHub or GitLab token, stored in your OS keyring (or read from an environment variable), never "
@@ -123,7 +129,7 @@ public final class AboutTab extends ScrollPane {
         section("Where your data lives");
         text("Everything is under ~/.juno (or JUNO_HOME), and every write is atomic: settings.json (keys as references "
                 + "only, skill packs, listed folders), agents/<id>/ (each agent's state, journals and logs; the last 10 "
-                + "conversations of the past 30 days are kept), layout.json, folders.json, comms.json (links), prs.json and "
+                + "conversations of the past 30 days are kept), archive/<id>/ (archived agents), layout.json, folders.json, comms.json (links), prs.json and "
                 + "skills/. Juno never changes your git config or branches.");
     }
 

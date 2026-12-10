@@ -124,12 +124,15 @@ PR, replying, merging…) makes Claude Code ask, as for any MCP tool. GitHub nee
 proxy asks for the default toolset plus `actions`.
 
 ### 6.1 PR commands
-Both are prompt templates sent as a message (`prompts/commands/`). **Nothing changes until you've decided.**
+Both are prompt templates sent as a message (`prompts/commands/`). **Nothing changes until you've decided.** Both first
+check the repository has a remote, then find the branch's PR/MR with the host's MCP tools (agents with a key) or
+`gh` / `glab`. Only when it can't be found do they ask you for its link; with no key and no `gh` / `glab` they say so
+(add a key or install one) before asking.
 - **`/checkforcomments`:** the unresolved review threads on the branch's PR/MR, numbered and grouped by file; one at a
   time: the comment, the code, whether it agrees, its proposal; you choose fix / fix differently / reply only / skip.
   Then the changes, tests, commit and push; replies are shown and posted only after you approve. Never resolves threads.
-- **`/checkformergeconflicts`:** asks the host whether the PR/MR has conflicts; refuses over uncommitted changes; merges
-  the base locally (`--no-commit --no-ff`); one conflicted file at a time with your decision (as proposed / differently /
+- **`/checkformergeconflicts`:** asks the host whether the PR/MR has conflicts; asks which branch to merge against,
+  suggesting the PR/MR's base; refuses over uncommitted changes; merges that branch locally (`--no-commit --no-ff`); one conflicted file at a time with your decision (as proposed / differently /
   mine / theirs / abort); then tests, merge commit and an ordinary push.
 
 ## 7. Board
@@ -145,7 +148,8 @@ Both are prompt templates sent as a message (`prompts/commands/`). **Nothing cha
 ### 7.2 Top bar, toolbar, inbox
 - **Pane top bar:** status, unread dot, name, first folder (+ how many more) and branch, model · effort; resume, stop,
   ⇥, ⤓, maximise, hide, ⋯ (the agent editor). The agent's colour outlines the pane.
-- **Toolbar:** icon and title, + New agent, Board / Folders / PRs, **Agents** (the agent list, board only), **Inbox**,
+- **Toolbar:** icon and title, + New agent, Board, **Agents** (the agent list; shown on the board only, its space kept
+  so nothing moves), Folders, PRs, **Archived**, **Inbox**,
   the **usage meter** (your plan's limits from Claude Code's rate-limit events), Settings.
 - **Inbox:** permission requests (Allow once / Deny), failures and interruptions (Resume), each with Go to pane. Items
   vanish when answered anywhere.
@@ -170,13 +174,19 @@ in its editor with Remove, and passed as allowed tools at its next start), or **
 ### 7.5 Agent editor
 A dialog for creating and editing: name, colour (swatches), folders (Add folder…, Remove, Make working folder), model
 (editable list: default, opus, sonnet, haiku, fable, or any id), effort, GitHub key, GitLab key (Manage keys… opens
-Settings; the lists update when keys are saved), and for an existing agent its always-allowed rules and Delete. Changes
+Settings; the lists update when keys are saved), and for an existing agent its always-allowed rules and Archive. Changes
 apply from the next message (the process restarts; never mid-turn). Juno's editor has colour, model, effort and rules.
 
 ### 7.6 Conversations and data
 `/new` starts a new conversation; Juno keeps the journals and logs of the last 10 earlier conversations younger than
-30 days (logs rotate above 5 MB). Deleting an agent removes what Juno made for it; its folders and Claude Code's own
-transcripts are untouched. An idle agent's process closes after 10 minutes (fixed); its next message resumes it.
+30 days (logs rotate above 5 MB).
+- **Archive** (agent editor) instead of delete: the agent leaves the board, its links go (linked agents are told it
+  left), and its state, journals and logs move to `~/.juno/archive/<id>`, still trimmed by the same limits. Its name
+  stays taken. The **Archived** tab (toolbar) lists archived agents, newest first, with their folders and last reply:
+  **Restore** puts one back on the board with its conversation (the next message resumes it; one archived mid-turn
+  comes back Interrupted); **Delete…** removes it for good after a confirmation, and optionally its Claude Code
+  transcripts too. Its folders are never touched.
+- An idle agent's process closes after 10 minutes (fixed); its next message resumes it.
 
 ## 8. Commands
 Juno's own commands; **everything else** — plain text and any other `/command` (Claude Code's custom commands and
@@ -201,8 +211,10 @@ Autocomplete: `/` lists the commands available, then agent names after the ones 
   `settings.json`. Each is a collapsible tree; a line separates them. Re-order with ↑ / ↓, the right-click menu or by
   dragging one onto another; "Remove from the list" deletes nothing. Trees list a folder when it's opened; dot-entries
   are hidden; only UTF-8 text files up to 2 MB open.
-- Files and folders: new, rename, move, delete, **copy and paste** (Ctrl+C / Ctrl+V or the menu; a clash gets
-  " copy"; files copied elsewhere on the system clipboard paste too). A listed folder itself can't be copied or deleted.
+- Files and folders: new, rename, delete, **cut, copy and paste** (Ctrl+X / Ctrl+C / Ctrl+V or the menu; a copy that
+  clashes gets " copy"; files copied elsewhere on the system clipboard paste too). A cut item shows faded until pasted;
+  pasting moves it (copied then deleted when it goes to another listed folder). Drag and drop moves within a folder.
+  A listed folder itself can't be cut, copied or deleted.
 - **Editor:** tabs, autosave (0.7 s after typing, Ctrl+S, on leaving), a scrollbar, Ctrl + / Ctrl − / Ctrl 0 and
   Ctrl+wheel for the text size (remembered). Markdown files are formatted (headings, emphasis, code, quotes, lists,
   links). A margin marks lines added (green) or changed (blue) since the last commit, and where lines were deleted
@@ -269,6 +281,10 @@ the running turn, permissions with always-allow rules, interruption and resume, 
 the loop guard, tasks and reports to Juno, `/assign`, `/report`); the real window for the board, the output, the agent
 editor, the settings pages and the Folders view (several folders, separators, reorder, collapse, text size, git margin,
 the worktree switcher, Ctrl+click, copy and paste, an agent beside the files, change-on-disk conflicts).
+
+**Not yet verified in the real window:** the Archived tab (restore, delete), cut and paste in Folders, the toolbar
+order. The new PR-command steps (remote check, `gh` / `glab`, asking for the link or the branch) haven't run against a
+real host.
 
 **Still to verify:**
 - v3 agents against the real Claude Code (the scratch config's login had expired at the time of writing).
