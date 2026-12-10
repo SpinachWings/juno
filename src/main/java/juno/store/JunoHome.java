@@ -37,6 +37,8 @@ public final class JunoHome {
     /** Archived agents, each in its own folder as it was under {@code agents/} (design §7.6). */
     public Path archiveDir() { return root.resolve("archive"); }
     public Path archivedAgentDir(String id) { return archiveDir().resolve(id); }
+    /** Files and folders deleted in the Folders view, held while Juno is open so they can be undone (design §9). */
+    public Path trashDir() { return root.resolve("trash"); }
     /** Open links between agents (design §4.1). */
     public Path commsFile() { return root.resolve("comms.json"); }
 }

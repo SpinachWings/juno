@@ -86,7 +86,7 @@ public final class MainWindow {
         });
         prs.setText(prsLabel());
         board.onShowRequested(() -> boardToggle.setSelected(true));
-        stage.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDING, e -> foldersView.flush());
+        stage.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDING, e -> foldersView.close());
 
         ToggleButton agentsToggle = new ToggleButton("Agents");
         agentsToggle.setSelected(true);

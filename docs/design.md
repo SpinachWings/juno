@@ -215,6 +215,16 @@ Autocomplete: `/` lists the commands available, then agent names after the ones 
   clashes gets " copy"; files copied elsewhere on the system clipboard paste too). A cut item shows faded until pasted;
   pasting moves it (copied then deleted when it goes to another listed folder). Drag and drop moves within a folder.
   A listed folder itself can't be cut, copied or deleted.
+- **Undo / redo** (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z; also in the right-click menu, which names the step): new, rename,
+  delete, cut and paste, copy and paste (several pasted files are one step), drag and drop, and changes to the list
+  (add, remove, reorder, worktree switch). Text inside an open file has the editor's own undo. The history lasts while
+  Juno is open (up to 200 steps). An undo that would overwrite something, or whose item changed on disk since, is
+  refused with a message and stays to try again.
+- **Delete** moves the item into `~/.juno/trash/<run>/` (a rename on the same drive, a copy then delete across
+  drives), so undo can put it back. When Juno closes, each held item goes back to where it was and from there to the
+  system trash (so the system's Restore returns it there; if its place is taken, it's trashed from the holding folder).
+  A run left by a crash is handled the same way on the next start. Where Java has no system trash (some Linux
+  desktops), held items stay in `~/.juno/trash` and are removed after 30 days.
 - **Editor:** tabs, autosave (0.7 s after typing, Ctrl+S, on leaving), a scrollbar, Ctrl + / Ctrl − / Ctrl 0 and
   Ctrl+wheel for the text size (remembered). Markdown files are formatted (headings, emphasis, code, quotes, lists,
   links). A margin marks lines added (green) or changed (blue) since the last commit, and where lines were deleted
@@ -246,7 +256,7 @@ Autocomplete: `/` lists the commands available, then agent names after the ones 
 juno
 ├── app        JavaFX entry point, main window, toolbar
 ├── model      agents, keys, settings, board layout, PR entries (plain data, JSON)
-├── store      ~/.juno persistence; folder trees, symbol search
+├── store      ~/.juno persistence; folder trees, Folders undo and trash, symbol search
 ├── provider   Provider interface + AgentEvent types
 │   └── claude ClaudeCodeProvider: command line, stream-json parser, version check
 ├── runtime    AgentRuntime, AgentProcess, Journal, Orchestration (links, tasks, reports), commands, host access
@@ -282,8 +292,10 @@ the loop guard, tasks and reports to Juno, `/assign`, `/report`); the real windo
 editor, the settings pages and the Folders view (several folders, separators, reorder, collapse, text size, git margin,
 the worktree switcher, Ctrl+click, copy and paste, an agent beside the files, change-on-disk conflicts).
 
-**Not yet verified in the real window:** the Archived tab (restore, delete), cut and paste in Folders, the toolbar
-order. The new PR-command steps (remote check, `gh` / `glab`, asking for the link or the branch) haven't run against a
+Folders undo/redo in the real window (cut and paste undone and redone); on Windows, a held file went to the Recycle
+Bin on closing with its own folder as the restore location.
+
+**Not yet verified:** the system trash on macOS and Linux (unit-tested with a stand-in). The new PR-command steps (remote check, `gh` / `glab`, asking for the link or the branch) haven't run against a
 real host.
 
 **Still to verify:**

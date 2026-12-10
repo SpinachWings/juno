@@ -96,6 +96,9 @@ public final class AboutTab extends ScrollPane {
                 + "them with ↑ / ↓ or by dragging, and remove them from the list (nothing on disk is deleted).");
         bullet("Cut (Ctrl+X), copy (Ctrl+C) and paste (Ctrl+V) files and folders in the tree, also from the right-click "
                 + "menu. A cut item fades until you paste it somewhere; dragging also moves files within a folder.");
+        bullet("Ctrl+Z undoes what you did in the tree (new, rename, delete, moves, pastes, changes to the list); Ctrl+Y "
+                + "redoes it. The history lasts while Juno is open. Deleted items are kept so they can come back, and go "
+                + "to your system trash when Juno closes.");
         bullet("Files open in tabs and save themselves. Ctrl + and Ctrl - change the text size, Ctrl 0 resets it. "
                 + "Markdown is formatted; lines changed since the last commit are marked in the margin.");
         bullet("Ctrl+click a name (a class, method or function) to jump to where it's declared, as in IntelliJ.");
@@ -129,8 +132,8 @@ public final class AboutTab extends ScrollPane {
         section("Where your data lives");
         text("Everything is under ~/.juno (or JUNO_HOME), and every write is atomic: settings.json (keys as references "
                 + "only, skill packs, listed folders), agents/<id>/ (each agent's state, journals and logs; the last 10 "
-                + "conversations of the past 30 days are kept), archive/<id>/ (archived agents), layout.json, folders.json, comms.json (links), prs.json and "
-                + "skills/. Juno never changes your git config or branches.");
+                + "conversations of the past 30 days are kept), archive/<id>/ (archived agents), trash/ (files deleted in "
+                + "Folders, while Juno is open), layout.json, folders.json, comms.json (links), prs.json and skills/. Juno never changes your git config or branches.");
     }
 
     private void section(String title) {

@@ -258,6 +258,19 @@ public final class FoldersScreens {
         System.out.println("cut moved within a folder: " + (Files.exists(repo.resolve("ideas.md"))
                 && !Files.exists(repo.resolve("src/ideas.md"))));
         shot("19-cut-pasted");
+
+        // Ctrl+Z undoes the last cut and paste, Ctrl+Y redoes it, Ctrl+Z again.
+        run(() -> tree().requestFocus());
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.Z, false, true, false, false)));
+        Thread.sleep(500);
+        System.out.println("undo put it back: " + (Files.exists(repo.resolve("src/ideas.md"))
+                && !Files.exists(repo.resolve("ideas.md"))));
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.Y, false, true, false, false)));
+        Thread.sleep(500);
+        System.out.println("redo moved it again: " + Files.exists(repo.resolve("ideas.md")));
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.Z, false, true, false, false)));
+        Thread.sleep(500);
+        shot("20-undone");
         System.out.println("conflict left the disk alone: " + Files.readString(notes.resolve("todo.txt")).contains("again"));
 
         ctx.runtime.shutdown();

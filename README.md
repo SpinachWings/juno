@@ -54,8 +54,9 @@ everything below in more detail.
 | `/assign <name> <task>` | Juno | Give an agent a task; its report comes back to Juno |
 | `/report <name>` or `/report all` | Juno | Ask agents where they stand |
 
-- **Folders:** add any folders (notes, a project, your dev directory). Cut, copy and paste files, Ctrl+click a name to jump to
-  its declaration, see lines changed since the last commit, switch between git worktrees, zoom with Ctrl + / Ctrl −.
+- **Folders:** add any folders (notes, a project, your dev directory). Cut, copy and paste files, undo with Ctrl+Z
+  (deleted files go to your system trash when Juno closes), Ctrl+click a name to jump to its declaration, see lines
+  changed since the last commit, switch between git worktrees, zoom with Ctrl + / Ctrl −.
 - **Keys:** a GitHub or GitLab token per key, kept in your OS keyring. Give one to an agent and it uses that account
   for git and PRs; without one it uses your own git setup, like Claude Code.
 - **Skills:** skill packs in Settings → Skills go to every agent but Juno; the superpowers pack is bundled.
@@ -64,7 +65,8 @@ everything below in more detail.
 
 Everything is under `~/.juno` (or `JUNO_HOME`), and every write is atomic: `settings.json` (keys as references only,
 skill packs, listed folders), `agents/<id>/` (each agent's state, journals and logs), `archive/<id>/` (archived
-agents), `layout.json`, `folders.json`, `comms.json` (links), `prs.json` and `skills/`. Juno never changes your git config or branches.
+agents), `trash/` (files deleted in Folders, while Juno is open), `layout.json`, `folders.json`, `comms.json` (links),
+`prs.json` and `skills/`. Juno never changes your git config or branches.
 
 ## License
 

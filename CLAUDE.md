@@ -8,7 +8,7 @@ A light desktop wrapper around Claude Code. The spec is `docs/design.md` (§13 s
   macOS/Linux should work. Standard Maven layout, root package `juno` (design §10):
   - `app`: JavaFX entry point, main window, toolbar
   - `model`: agents, keys, settings, board layout, PR entries (plain data, JSON)
-  - `store`: `~/.juno` persistence; folder trees, symbol search
+  - `store`: `~/.juno` persistence; folder trees, Folders undo and trash, symbol search
   - `provider`: `Provider` interface + `AgentEvent` types; `provider.claude`: command line, stream-json parser, version
   - `runtime`: `AgentRuntime`, `AgentProcess`, `Journal`, `Orchestration` (links, tasks, reports), commands, host access
   - `comms`: `JunoMcpServer`, links, loop guard, permission rules, host MCP client and REST checks
@@ -56,9 +56,6 @@ $env:JUNO_HOME = "$env:TEMP\juno-scratch"; mvn javafx:run
 - **Refreshing the bundled superpowers pack:** the copy in `src/main/resources/juno/skills/bundled/superpowers` is a
   snapshot (1 Nov 2026) with no record of its upstream commit. Plan agreed with the user: keep it vendored (no download
   at runtime), add a `VERSION` file with the `obra/superpowers` commit, and a script or documented step to refresh it.
-- **Undo / redo in the Folders view** (file operations and whole folders, standard keys): discuss with the user before
-  building; open questions were whether the history survives a restart, whether delete becomes a recoverable trash, and
-  multi-select.
 - The rest of the unverified list is in `docs/design.md` §13.
 
 ## Checking things (notes for Claude)
