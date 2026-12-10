@@ -550,7 +550,7 @@ message.
 - An agent's output (event list) is separate from any pane showing it (board and Folders view).
 
 ```
-dev.juno
+juno
 ├── app        JavaFX entry point, main window, toolbar, board/folders/PRs toggle
 ├── model      profiles, projects, keys, agents, links, settings (plain data, JSON)
 ├── store      ~/.juno persistence: settings, agents, journals, logs
