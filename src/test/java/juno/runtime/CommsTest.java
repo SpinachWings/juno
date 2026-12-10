@@ -163,7 +163,7 @@ class CommsTest {
             t.rt.orchestration().linkByUser(bob, "jim", true);
             t.rt.archive(bob);
             assertEquals(List.of(t.rt.juno()), t.rt.orchestration().contacts(jim));
-            assertTrue(jim.notices.stream().anyMatch(n -> n.contains("bob was deleted")));
+            assertTrue(jim.notices.stream().anyMatch(n -> n.contains("bob is no longer on the board")));
         }
     }
 }
