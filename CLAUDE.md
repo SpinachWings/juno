@@ -53,6 +53,12 @@ $env:JUNO_HOME = "$env:TEMP\juno-scratch"; mvn javafx:run
   and the report to Juno, a link and a message, Juno collecting reports).
 - **GitLab:** nothing has ever run against a real GitLab (tool names come from its documentation). Needs a sandbox
   project and both tokens from the user.
+- **Refreshing the bundled superpowers pack:** the copy in `src/main/resources/juno/skills/bundled/superpowers` is a
+  snapshot (1 Nov 2026) with no record of its upstream commit. Plan agreed with the user: keep it vendored (no download
+  at runtime), add a `VERSION` file with the `obra/superpowers` commit, and a script or documented step to refresh it.
+- **Undo / redo in the Folders view** (file operations and whole folders, standard keys): discuss with the user before
+  building; open questions were whether the history survives a restart, whether delete becomes a recoverable trash, and
+  multi-select.
 - The rest of the unverified list is in `docs/design.md` §13.
 
 ## Checking things (notes for Claude)

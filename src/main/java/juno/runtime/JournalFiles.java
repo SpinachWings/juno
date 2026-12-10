@@ -20,10 +20,15 @@ final class JournalFiles {
 
     private JournalFiles() {}
 
-    /** Deletes the journals and logs that fall outside the limits. */
+    /** Deletes the journals and logs that fall outside the limits, for an agent on the board. */
     static void applyLimits(JunoHome home, Agent a, long now) {
+        applyLimits(home.agentDir(a.id), a, now);
+    }
+
+    /** The same, for the agent whose folder is {@code agentDir} (under {@code agents/} or {@code archive/}). */
+    static void applyLimits(Path agentDir, Agent a, long now) {
         List<Path> earlier = new ArrayList<>();
-        Path dir = home.journalsDir(a.id);
+        Path dir = agentDir.resolve("journal");
         if (!Files.isDirectory(dir)) return;
         try (Stream<Path> s = Files.list(dir)) {
             s.filter(p -> p.getFileName().toString().endsWith(".jsonl"))
@@ -36,7 +41,7 @@ final class JournalFiles {
         for (int i = 0; i < earlier.size(); i++) {
             Path p = earlier.get(i);
             if (i < KEEP && modified(p) >= oldest) continue;
-            delete(home, a, id(p));
+            delete(agentDir, a, id(p));
         }
     }
 
@@ -53,11 +58,11 @@ final class JournalFiles {
         }
     }
 
-    private static void delete(JunoHome home, Agent a, String conversation) {
+    private static void delete(Path agentDir, Agent a, String conversation) {
         try {
-            Files.deleteIfExists(home.journalsDir(a.id).resolve(conversation + ".jsonl"));
-            Files.deleteIfExists(home.logsDir(a.id).resolve(conversation + ".log"));
-            Files.deleteIfExists(home.logsDir(a.id).resolve(conversation + ".log.1"));
+            Files.deleteIfExists(agentDir.resolve("journal").resolve(conversation + ".jsonl"));
+            Files.deleteIfExists(agentDir.resolve("logs").resolve(conversation + ".log"));
+            Files.deleteIfExists(agentDir.resolve("logs").resolve(conversation + ".log.1"));
         } catch (IOException e) {
             System.err.println("Couldn't delete an old conversation of " + a.name + ": " + e.getMessage());
         }

@@ -36,7 +36,7 @@ import javafx.util.StringConverter;
 
 /**
  * Creating or editing an agent (design §7.10): name, colour, folders, model, effort and keys; for an existing agent
- * also its "always allow" rules and Delete. Juno has only colour, model, effort and rules. The key lists are read
+ * also its "always allow" rules and Archive. Juno has only colour, model, effort and rules. The key lists are read
  * again whenever settings are saved, so a key added in Settings meanwhile shows up at once.
  */
 public final class AgentEditor {
@@ -171,9 +171,9 @@ public final class AgentEditor {
         cancel.setCancelButton(true);
         HBox buttons = new HBox(8);
         if (agent != null && !juno) {
-            Button delete = Ui.button("Delete agent…", this::delete);
-            delete.getStyleClass().add("danger");
-            buttons.getChildren().add(delete);
+            Button archive = Ui.button("Archive agent…", this::archive);
+            archive.getStyleClass().add("danger");
+            buttons.getChildren().add(archive);
         }
         buttons.getChildren().addAll(Ui.grow(), cancel, save);
         buttons.setPadding(new Insets(10, 16, 14, 16));
@@ -191,14 +191,14 @@ public final class AgentEditor {
         return Optional.ofNullable(e.result);
     }
 
-    /** Edits an agent; {@code deleted} runs when it was deleted from here. */
-    public static void edit(AppContext ctx, Window owner, Agent agent, Runnable deleted) {
+    /** Edits an agent; {@code archived} runs when it was archived from here. */
+    public static void edit(AppContext ctx, Window owner, Agent agent, Runnable archived) {
         AgentEditor e = new AgentEditor(ctx, owner, agent, List.of());
-        e.onDeleted = deleted;
+        e.onArchived = archived;
         e.stage.showAndWait();
     }
 
-    private Runnable onDeleted = () -> {};
+    private Runnable onArchived = () -> {};
 
     private Node hiddenRow(List<Agent> hidden) {
         ComboBox<Agent> pick = new ComboBox<>(FXCollections.observableArrayList(hidden));
@@ -301,12 +301,16 @@ public final class AgentEditor {
         stage.close();
     }
 
-    private void delete() {
-        if (!Ui.confirm(stage, "Delete " + agent.name, "Delete " + agent.name + "? Its conversation in Juno goes; its "
-                + "folders and Claude Code's own transcripts are untouched.", "Delete")) return;
-        String problem = ctx.runtime.delete(agent);
-        if (problem != null) Ui.error(stage, "Delete", problem);
-        onDeleted.run();
+    private void archive() {
+        if (!Ui.confirm(stage, "Archive " + agent.name, "Archive " + agent.name + "? It leaves the board and its links "
+                + "close. The Archived tab keeps its conversation, so you can restore it, or delete it for good there.",
+                "Archive")) return;
+        String problem = ctx.runtime.archive(agent);
+        if (problem != null) {
+            Ui.error(stage, "Archive", problem);
+            return;
+        }
+        onArchived.run();
         stage.close();
     }
 }

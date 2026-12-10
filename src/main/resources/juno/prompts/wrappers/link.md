@@ -7,4 +7,4 @@
 [Link closed] You can no longer message {{other}}.
 
 ## removed
-[Link closed] {{other}} was deleted.
+[Link closed] {{other}} is no longer on the board.

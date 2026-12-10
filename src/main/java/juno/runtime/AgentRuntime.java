@@ -73,6 +73,9 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
 
         /** The agent's conversation was replaced (/new): reload its pane. */
         default void conversationChanged(Agent a) {}
+
+        /** An agent was archived, restored or deleted from the archive. */
+        default void archiveChanged() {}
     }
 
     public enum Answer { ALLOW_ONCE, ALLOW_AGENT, DENY }
@@ -133,6 +136,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             store.save(a);
             refreshBranch(l);
         }
+        for (Agent a : store.loadArchived()) JournalFiles.applyLimits(home.archivedAgentDir(a.id), a, System.currentTimeMillis());
         if (!live.containsKey(Orchestration.JUNO)) createJuno();
         mcp.start();
         timer.scheduleWithFixedDelay(this::tick, 5, 5, TimeUnit.SECONDS);
@@ -275,6 +279,9 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         if (normalise(name).equals("juno") || normalise(name).equals("all")) return name.strip() + " is taken.";
         Optional<Agent> other = byName(name);
         if (other.isPresent() && other.get() != self) return "There's already an agent called " + name.strip() + ".";
+        if (store.loadArchived().stream().anyMatch(a -> normalise(a.name).equals(normalise(name)))) {
+            return "An archived agent is called " + name.strip() + ": restore it, or delete it from the archive first.";
+        }
         return null;
     }
 
@@ -695,31 +702,115 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         saved(a);
     }
 
-    // ---------------------------------------------------------------- deletion
+    // ---------------------------------------------------------------- the archive (design §7.6)
 
-    /** Deletes the agent and everything Juno made for it; its folders and Claude Code's transcripts are untouched. */
-    public synchronized String delete(Agent a) {
+    /**
+     * Takes the agent off the board into the archive: its process stops, its links go, and its folder under
+     * {@code agents/} (state, journals, logs, rules, session id) moves to {@code archive/} as it is. Null if done.
+     */
+    public synchronized String archive(Agent a) {
         LiveAgent l = live.get(a.id);
         if (l == null) return null;
-        if (Orchestration.isJuno(a)) return "Juno can't be deleted.";
+        if (Orchestration.isJuno(a)) return "Juno can't be archived.";
         orchestration.deleted(a);
-        cancelPermissions(l, "the agent was deleted");
+        cancelPermissions(l, "the agent was archived");
         if (l.process != null) {
             AgentProcess p = l.process;
             l.process = null;
             p.kill();
         }
         cleanRun(l);
-        String problem = null;
+        l.journal.close();
+        a.turnOpen = false;
+        a.archivedAt = System.currentTimeMillis();
+        if (a.status == Status.WORKING || a.status == Status.PERMISSION) a.status = Status.INTERRUPTED;
+        store.save(a);
         try {
-            l.journal.close();
-            if (Files.isDirectory(home.agentDir(a.id))) deleteTree(home.agentDir(a.id));
+            Files.createDirectories(home.archiveDir());
+            Files.move(home.agentDir(a.id), home.archivedAgentDir(a.id));
         } catch (IOException e) {
-            problem = "Deleted " + a.name + ", but couldn't remove everything: " + e.getMessage();
+            a.archivedAt = 0;
+            store.save(a);
+            l.journal = new Journal(journalFile(a));
+            return "Couldn't archive " + a.name + ": " + e.getMessage();
         }
         live.remove(a.id);
         listeners.forEach(Listener::agentsChanged);
-        return problem;
+        listeners.forEach(Listener::archiveChanged);
+        return null;
+    }
+
+    /** The archived agents, most recently archived first. */
+    public List<Agent> archived() {
+        return store.loadArchived();
+    }
+
+    /** Puts an archived agent back on the board with its conversation, which /resume or a message continues. */
+    public synchronized String restore(String id) {
+        Agent a = archived().stream().filter(x -> x.id.equals(id)).findFirst().orElse(null);
+        if (a == null) return "That agent isn't in the archive any more.";
+        if (byName(a.name).isPresent()) return "There's already an agent called " + a.name + " on the board.";
+        try {
+            Files.move(home.archivedAgentDir(id), home.agentDir(id));
+        } catch (IOException e) {
+            return "Couldn't restore " + a.name + ": " + e.getMessage();
+        }
+        a.archivedAt = 0;
+        a.unread = false;
+        LiveAgent l = new LiveAgent(a);
+        loadJournal(l);
+        live.put(a.id, l);
+        store.save(a);
+        refreshBranch(l);
+        listeners.forEach(Listener::agentsChanged);
+        listeners.forEach(Listener::archiveChanged);
+        return null;
+    }
+
+    /**
+     * Deletes an archived agent for good: everything Juno kept for it, and, if {@code transcripts}, Claude Code's own
+     * transcript of its last conversation. Its folders are untouched. Null if done.
+     */
+    public synchronized String deleteArchived(String id, boolean transcripts) {
+        Agent a = archived().stream().filter(x -> x.id.equals(id)).findFirst().orElse(null);
+        if (a == null) return null;
+        try {
+            if (transcripts && a.sessionId != null) {
+                for (Path t : transcripts(a.sessionId)) {
+                    if (Files.isDirectory(t)) deleteTree(t);
+                    else Files.deleteIfExists(t);
+                }
+            }
+            deleteTree(home.archivedAgentDir(id));
+        } catch (IOException e) {
+            return "Couldn't delete everything of " + a.name + ": " + e.getMessage();
+        } finally {
+            listeners.forEach(Listener::archiveChanged);
+        }
+        return null;
+    }
+
+    /** Claude Code's files for a session: {@code projects/<project>/<session>.jsonl} and a folder of the same name. */
+    private List<Path> transcripts(String sessionId) throws IOException {
+        List<Path> out = new ArrayList<>();
+        Path projects = provider.configFolder().resolve("projects");
+        if (!Files.isDirectory(projects)) return out;
+        try (var dirs = Files.list(projects)) {
+            for (Path d : dirs.toList()) {
+                for (Path t : List.of(d.resolve(sessionId + ".jsonl"), d.resolve(sessionId))) if (Files.exists(t)) out.add(t);
+            }
+        }
+        return out;
+    }
+
+    /** The last reply in an archived agent's conversation, for the archive's list; "" if there is none. */
+    public String lastReply(Agent archived) {
+        String last = "";
+        for (Journal.Entry e : Journal.read(home.archivedAgentDir(archived.id).resolve("journal")
+                .resolve(archived.conversationId + ".jsonl"))) {
+            if (e.event() instanceof AgentEvent.Message m && m.parent() == null) last = m.text();
+        }
+        return last;
     }
 
     static void deleteTree(Path dir) throws IOException {

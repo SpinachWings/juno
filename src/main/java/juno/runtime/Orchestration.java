@@ -302,13 +302,13 @@ public final class Orchestration {
         rt.saved(b);
     }
 
-    /** The agent is being deleted: its links go, and the other agents are told. */
+    /** The agent is leaving the board (archived): its links go, and the other agents are told. */
     void deleted(Agent a) {
         for (String other : store.links().remove(a.id)) {
             LiveAgent l = rt.live(other);
             if (l == null) continue;
             rt.notify(l.agent, AgentPrompts.wrapper("link", "removed", Map.of("other", a.name)));
-            rt.say(l.agent, "✂ " + a.name + " was deleted; its link to " + l.agent.name + " is gone.", "dim");
+            rt.say(l.agent, "✂ " + a.name + " left the board; its link to " + l.agent.name + " is gone.", "dim");
         }
         store.save();
         guard.forget(a.id);

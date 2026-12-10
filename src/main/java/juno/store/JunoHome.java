@@ -21,20 +21,22 @@ public final class JunoHome {
     public Path skillsDir() { return root.resolve("skills"); }
     public Path bundledSkillsDir() { return skillsDir().resolve("bundled"); }
     public Path librarySkillsDir() { return skillsDir().resolve("library"); }
-    /** Where the Claude hook script appends events (read by the runtime). */
     public Path agentsDir() { return root.resolve("agents"); }
     public Path agentDir(String id) { return agentsDir().resolve(id); }
-    /** An agent's private empty working folder when it has no project (design §7.7). */
+    /** An agent's private empty working folder when it has no folders (design §3). */
     public Path agentHome(String id) { return agentDir(id).resolve("home"); }
     /** Per-process files (system prompt, mcp.json, skills plugin); deleted when the process ends. */
     public Path agentRunDir(String id) { return agentDir(id).resolve("run"); }
     public Path journalsDir(String id) { return agentDir(id).resolve("journal"); }
     public Path logsDir(String id) { return agentDir(id).resolve("logs"); }
-    /** PRs/MRs agents opened, until closed in the PRs tab (design §7.11). */
+    /** PRs/MRs agents opened, until closed in the PRs tab (design §9). */
     public Path prsFile() { return root.resolve("prs.json"); }
     public Path layoutFile() { return root.resolve("layout.json"); }
     /** The Folders view's open tabs and layout (design §9). */
     public Path foldersStateFile() { return root.resolve("folders.json"); }
-    /** Links and proposals held for approval (design §4.1, §4.2). */
+    /** Archived agents, each in its own folder as it was under {@code agents/} (design §7.6). */
+    public Path archiveDir() { return root.resolve("archive"); }
+    public Path archivedAgentDir(String id) { return archiveDir().resolve(id); }
+    /** Open links between agents (design §4.1). */
     public Path commsFile() { return root.resolve("comms.json"); }
 }

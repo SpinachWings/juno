@@ -164,7 +164,7 @@ public final class BoardView implements PaneHost {
     }
 
     @Override
-    public void deleted(Agent a) {
+    public void archived(Agent a) {
         layout.remove(a.id);
         panes.remove(a.id);
         if (a.id.equals(maximised)) maximised = null;

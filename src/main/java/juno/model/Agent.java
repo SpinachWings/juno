@@ -51,6 +51,8 @@ public class Agent {
     public long statusSince;
     public boolean unread;
     public long created;
+    /** When it was archived (design §7.6); 0 while it is on the board. */
+    public long archivedAt;
     /** Claude Code's conversation id; null until the first message of a conversation. */
     public String sessionId;
     /** Juno's id for the current conversation (names its journal). */

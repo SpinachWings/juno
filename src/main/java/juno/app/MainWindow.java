@@ -9,6 +9,7 @@ import juno.ui.board.BoardView;
 import juno.ui.board.FilterList;
 import juno.ui.board.Inbox;
 import juno.ui.folders.FoldersView;
+import juno.ui.prs.ArchiveView;
 import juno.ui.prs.PrsView;
 import juno.ui.pane.AgentPane;
 import java.util.List;
@@ -37,6 +38,7 @@ public final class MainWindow {
     private final Inbox inbox;
     private final FoldersView foldersView;
     private final PrsView prsView;
+    private final ArchiveView archiveView;
     private final BorderPane boardArea;
 
     public MainWindow(AppContext ctx, Stage stage) {
@@ -47,6 +49,7 @@ public final class MainWindow {
         this.inbox = new Inbox(ctx, board);
         this.foldersView = new FoldersView(ctx, board);
         this.prsView = new PrsView(ctx);
+        this.archiveView = new ArchiveView(ctx);
 
         Label logo = new Label("JUNO");
         logo.getStyleClass().add("logo");
@@ -57,6 +60,9 @@ public final class MainWindow {
         ToggleButton boardToggle = new ToggleButton("Board");
         ToggleButton folders = new ToggleButton("Folders");
         ToggleButton prs = new ToggleButton("PRs");
+        ToggleButton archived = new ToggleButton("Archived");
+        archived.setToggleGroup(view);
+        Ui.withTip(archived, "Agents you archived: restore them, or delete them for good.");
         Button add = Ui.button("+ New agent", () -> {
             boardToggle.setSelected(true);
             board.addAgent();
@@ -70,7 +76,7 @@ public final class MainWindow {
         Ui.withTip(folders, "Folders you chose (notes, a project, your dev directory): a file tree, a text editor, and one agent beside them.");
         view.selectedToggleProperty().addListener((o, a, b) -> {
             if (b == null) a.setSelected(true);
-            else show(b == folders ? View.FOLDERS : b == prs ? View.PRS : View.BOARD);
+            else show(b == folders ? View.FOLDERS : b == prs ? View.PRS : b == archived ? View.ARCHIVED : View.BOARD);
         });
         Ui.withTip(prs, "The PRs and MRs your agents opened. Entries stay until you close them.");
         ctx.runtime.addListener(new AgentRuntime.Listener() {
@@ -86,7 +92,6 @@ public final class MainWindow {
         agentsToggle.setSelected(true);
         Ui.withTip(agentsToggle, "The list of all agents: search, filter, show or hide their panes.");
         agentsToggle.visibleProperty().bind(boardToggle.selectedProperty());
-        agentsToggle.managedProperty().bind(boardToggle.selectedProperty());
 
         usage.getStyleClass().add("meter");
         usage.setTooltip(new javafx.scene.control.Tooltip("Your Claude plan's limits, from Claude Code's rate-limit "
@@ -94,7 +99,7 @@ public final class MainWindow {
 
         Button settings = Ui.button("Settings", () -> SettingsWindow.show(ctx, stage, SettingsWindow.Page.KEYS));
 
-        HBox bar = new HBox(10, logo, add, boardToggle, folders, prs, agentsToggle, Ui.grow(), inbox.button(), usage, settings);
+        HBox bar = new HBox(10, logo, add, boardToggle, agentsToggle, folders, prs, archived, Ui.grow(), inbox.button(), usage, settings);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("toolbar-bar");
 
@@ -112,7 +117,7 @@ public final class MainWindow {
         });
     }
 
-    private enum View { BOARD, FOLDERS, PRS }
+    private enum View { BOARD, FOLDERS, PRS, ARCHIVED }
 
     private View showing = View.BOARD;
 
@@ -128,6 +133,10 @@ public final class MainWindow {
             case FOLDERS -> {
                 root.setCenter(foldersView.root());
                 foldersView.show();
+            }
+            case ARCHIVED -> {
+                archiveView.refresh();
+                root.setCenter(archiveView.root());
             }
             case PRS -> {
                 prsView.refresh();

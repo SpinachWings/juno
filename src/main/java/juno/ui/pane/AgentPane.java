@@ -224,7 +224,7 @@ public final class AgentPane {
     }
 
     private void edit() {
-        AgentEditor.edit(ctx, root.getScene() == null ? null : root.getScene().getWindow(), agent, () -> host.deleted(agent));
+        AgentEditor.edit(ctx, root.getScene() == null ? null : root.getScene().getWindow(), agent, () -> host.archived(agent));
     }
 
     // ------------------------------------------------------------------ state → view

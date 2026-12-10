@@ -19,9 +19,20 @@ public final class AgentStore {
     }
 
     public List<Agent> loadAll() {
+        return load(home.agentsDir());
+    }
+
+    /** The archived agents (design §7.6), most recently archived first. */
+    public List<Agent> loadArchived() {
+        List<Agent> out = load(home.archiveDir());
+        out.sort(Comparator.comparingLong((Agent a) -> a.archivedAt).reversed());
+        return out;
+    }
+
+    private static List<Agent> load(Path parent) {
         List<Agent> out = new ArrayList<>();
-        if (!Files.isDirectory(home.agentsDir())) return out;
-        try (Stream<Path> dirs = Files.list(home.agentsDir())) {
+        if (!Files.isDirectory(parent)) return out;
+        try (Stream<Path> dirs = Files.list(parent)) {
             for (Path d : (Iterable<Path>) dirs::iterator) {
                 Path f = d.resolve("agent.json");
                 if (!Files.isRegularFile(f)) continue;
@@ -39,8 +50,16 @@ public final class AgentStore {
     }
 
     public synchronized void save(Agent a) {
+        write(home.agentDir(a.id), a);
+    }
+
+    public synchronized void saveArchived(Agent a) {
+        write(home.archivedAgentDir(a.id), a);
+    }
+
+    private static void write(Path dir, Agent a) {
         try {
-            AtomicFiles.write(home.agentDir(a.id).resolve("agent.json"), Json.MAPPER.writeValueAsBytes(a));
+            AtomicFiles.write(dir.resolve("agent.json"), Json.MAPPER.writeValueAsBytes(a));
         } catch (IOException e) {
             throw new UncheckedIOException("Could not save agent " + a.name + ": " + e.getMessage(), e);
         }

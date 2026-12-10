@@ -14,8 +14,8 @@ public interface PaneHost {
 
     boolean maximised(String paneId);
 
-    /** The agent was deleted from its editor. */
-    void deleted(Agent a);
+    /** The agent was archived from its editor. */
+    void archived(Agent a);
 
     /** The pane was clicked or focused: "+ New agent" splits the pane used last. */
     void used(String paneId);

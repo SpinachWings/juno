@@ -200,8 +200,10 @@ class RuntimeTest {
             assertNull(bob.sessionId);
             assertFalse(conversation.equals(bob.conversationId));
             assertTrue(t.rt.live(bob.id).history().isEmpty());
-            assertEquals("Juno can't be deleted.", t.rt.delete(t.rt.juno()));
-            assertNull(t.rt.delete(bob));
+            assertEquals("Juno can't be archived.", t.rt.archive(t.rt.juno()));
+            assertNull(t.rt.archive(bob));
+            assertEquals(1, t.rt.archived().size());
+            assertNull(t.rt.deleteArchived(bob.id, false));
             assertNull(t.rt.live(bob.id));
             assertFalse(Files.exists(t.home.agentDir(bob.id)));
             assertTrue(Files.isDirectory(Path.of(bob.folders.get(0))), "its folders are never touched");
