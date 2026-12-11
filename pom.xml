@@ -3,7 +3,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>dev.juno</groupId>
+  <groupId>juno</groupId>
   <artifactId>juno</artifactId>
   <version>2.0.0-SNAPSHOT</version>
   <name>Juno</name>
@@ -59,7 +59,7 @@
       <resource>
         <directory>src/main/resources</directory>
         <!-- The prompts' format notes are documentation, not a prompt. -->
-        <excludes><exclude>dev/juno/prompts/README.md</exclude></excludes>
+        <excludes><exclude>juno/prompts/README.md</exclude></excludes>
       </resource>
     </resources>
     <plugins>
@@ -78,7 +78,7 @@
         <artifactId>javafx-maven-plugin</artifactId>
         <version>0.0.8</version>
         <configuration>
-          <mainClass>dev.juno.app.Launcher</mainClass>
+          <mainClass>juno.app.Launcher</mainClass>
         </configuration>
       </plugin>
     </plugins>

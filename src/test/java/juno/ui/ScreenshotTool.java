@@ -1,0 +1,227 @@
+package juno.ui;
+
+import juno.app.AppContext;
+import juno.app.MainWindow;
+import juno.model.Agent;
+import juno.model.Key;
+import juno.provider.AgentEvent;
+import juno.provider.claude.ClaudeCodeProvider;
+import juno.runtime.Journal;
+import juno.store.AgentStore;
+import juno.store.JunoHome;
+import juno.store.TokenStore;
+import juno.ui.pane.AgentEditor;
+import juno.ui.settings.SettingsWindow;
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import javafx.application.Platform;
+import javafx.scene.Scene;
+import javafx.scene.image.PixelReader;
+import javafx.scene.image.WritableImage;
+import javafx.stage.Stage;
+import javafx.stage.Window;
+import javax.imageio.ImageIO;
+
+/**
+ * Not a unit test: renders each screen to a PNG for checking the look (no Claude Code needed): the board with an
+ * agent's output as Claude Code would show it, the agent editor, and every Settings page. Uses a scratch Juno home
+ * and an in-memory token store. Usage: {@code java -cp ... juno.ui.ScreenshotTool <output dir>}.
+ */
+public final class ScreenshotTool {
+    private static Path out;
+
+    public static void main(String[] args) throws Exception {
+        out = Path.of(args[0]);
+        Files.createDirectories(out);
+        Path scratch = Files.createTempDirectory("juno-shots");
+        Path repo = Files.createDirectories(scratch.resolve("repo"));
+        JunoHome home = new JunoHome(scratch.resolve("home"));
+        sampleAgent(home, repo);
+
+        TokenStore memory = new TokenStore() {
+            public boolean vaultAvailable() { return true; }
+            public String vaultProblem() { return ""; }
+            public String save(String id, String t) { return TokenStore.keyringReference(id); }
+            public void delete(String id) {}
+            public Optional<String> resolve(String r) { return Optional.empty(); }
+        };
+        AppContext ctx = new AppContext(home, memory, new ClaudeCodeProvider(scratch.resolve("claude")));
+        ctx.skills.refreshBundled(ctx.settings);
+        Key k = new Key();
+        k.id = "k1"; k.label = "me"; k.token = TokenStore.keyringReference("k1");
+        Key bot = new Key();
+        bot.id = "k2"; bot.label = "review-bot-with-a-very-long-label-for-the-tooltip-check"; bot.host = "gitlab.com";
+        bot.kind = Key.Kind.GITLAB; bot.token = "env:GITLAB_BOT_TOKEN"; bot.gitName = "Review Bot"; bot.gitEmail = "bot@example.com";
+        ctx.settings.keys.add(k);
+        ctx.settings.keys.add(bot);
+        ctx.save();
+
+        ctx.runtime.start();
+        Platform.startup(() -> {});
+        MainWindow[] window = new MainWindow[1];
+        run(() -> {
+            Stage main = new Stage();
+            window[0] = new MainWindow(ctx, main);
+            Scene s = new Scene(window[0].root(), 1400, 860);
+            Theme.apply(s);
+            main.setScene(s);
+            main.show();
+        });
+        Thread.sleep(2000);
+        shot("main", Stage.getWindows().get(0));
+
+        // Archive an agent, look at the Archived tab, restore it.
+        Path jimFolder = Files.createDirectories(out.resolve("jim-work"));
+        Agent jim = ctx.runtime.create(new juno.runtime.AgentRuntime.AgentSetup("jim", null,
+                List.of(jimFolder.toString()), "", "", null, null));
+        Thread.sleep(500);
+        System.out.println("archived: " + (ctx.runtime.archive(jim) == null));
+        Thread.sleep(500);
+        run(() -> toggle(window[0], "Archived").fire());
+        Thread.sleep(800);
+        shot("archived", Stage.getWindows().get(0));
+        run(() -> {
+            for (javafx.scene.Node n : window[0].root().lookupAll(".button"))
+                if (n instanceof javafx.scene.control.Button b && "Restore".equals(b.getText())) b.fire();
+        });
+        Thread.sleep(800);
+        System.out.println("restored: " + ctx.runtime.byName("jim").isPresent());
+        run(() -> toggle(window[0], "Board").fire());
+        Thread.sleep(800);
+        shot("board-after-restore", Stage.getWindows().get(0));
+
+        // Typing /res shows /resume above the input; one Enter sends it (not just fills it in).
+        javafx.scene.control.TextArea[] bobInput = new javafx.scene.control.TextArea[1];
+        run(() -> {
+            for (javafx.scene.Node n : window[0].root().lookupAll(".pane-input"))
+                if (n instanceof javafx.scene.control.TextArea t && t.getPromptText().startsWith("Message bob")) bobInput[0] = t;
+            bobInput[0].requestFocus();
+            bobInput[0].setText("/res");
+            bobInput[0].positionCaret(4);
+        });
+        Thread.sleep(400);
+        boolean[] suggested = new boolean[1];
+        run(() -> suggested[0] = javafx.stage.Window.getWindows().stream().anyMatch(w -> w instanceof javafx.stage.Popup && w.isShowing()));
+        run(() -> bobInput[0].fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                javafx.scene.input.KeyCode.ENTER, false, false, false, false)));
+        Thread.sleep(400);
+        String[] left = new String[1];
+        run(() -> left[0] = bobInput[0].getText());
+        System.out.println("/res suggested /resume: " + suggested[0] + "; one Enter sent it: " + left[0].isEmpty() + " (input now: \"" + left[0] + "\")");
+        // A command that still needs a name is only filled in: /ass + Enter in Juno's pane leaves "/assign ".
+        javafx.scene.control.TextArea[] junoInput = new javafx.scene.control.TextArea[1];
+        run(() -> {
+            for (javafx.scene.Node n : window[0].root().lookupAll(".pane-input"))
+                if (n instanceof javafx.scene.control.TextArea t && t.getPromptText().startsWith("Message Juno")) junoInput[0] = t;
+            junoInput[0].requestFocus();
+            junoInput[0].setText("/ass");
+            junoInput[0].positionCaret(4);
+        });
+        Thread.sleep(400);
+        run(() -> junoInput[0].fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                javafx.scene.input.KeyCode.ENTER, false, false, false, false)));
+        Thread.sleep(400);
+        run(() -> left[0] = junoInput[0].getText());
+        System.out.println("/ass + Enter filled in, not sent: " + left[0].equals("/assign ") + " (input now: \"" + left[0] + "\")");
+        run(() -> junoInput[0].clear());
+
+        Agent bob = ctx.runtime.byName("bob").orElseThrow();
+        Platform.runLater(() -> AgentEditor.create(ctx, null, List.of()));
+        Thread.sleep(1200);
+        shotAndClose("New agent", "editor-new");
+        Platform.runLater(() -> AgentEditor.edit(ctx, null, bob, () -> { }));
+        Thread.sleep(1200);
+        shotAndClose("Edit bob", "editor-edit");
+
+        String[] names = {"about", "claude", "keys", "skills"};
+        for (int i = 0; i < names.length; i++) {
+            int page = i;
+            run(() -> SettingsWindow.show(ctx, null, SettingsWindow.Page.values()[page]));
+            Thread.sleep(i == 1 ? 2500 : 900);
+            shot("settings-" + names[i], SettingsWindow.current());
+        }
+        run(() -> SettingsWindow.current().close());
+        ctx.runtime.shutdown();
+        Platform.exit();
+        System.exit(0);
+    }
+
+    /** bob, with a conversation that shows every kind of output block. */
+    private static void sampleAgent(JunoHome home, Path repo) {
+        Agent a = new Agent();
+        a.id = "b0b";
+        a.name = "bob";
+        a.colour = "#7CFFB2";
+        a.folders = List.of(repo.toString());
+        a.conversationId = "c1";
+        a.created = 1;
+        a.status = Agent.Status.DONE;
+        new AgentStore(home).save(a);
+        Journal j = new Journal(home.journalsDir(a.id).resolve("c1.jsonl"));
+        String file = repo.resolve("src/Login.java").toString().replace("\\", "/");
+        Map<String, String> todos = new LinkedHashMap<>();
+        todos.put("Find why the login fails", "completed");
+        todos.put("Fix the null check", "in_progress");
+        todos.put("Run the tests", "pending");
+        for (AgentEvent e : List.of(
+                new AgentEvent.UserText("Fix the login bug: users with a blank name can't sign in.", "user"),
+                new AgentEvent.Thinking("", 120, null),
+                new AgentEvent.Message("I'll look at **Login.java** first.", null),
+                new AgentEvent.ToolUse("t1", "Read", "{\"file_path\":\"" + file + "\"}", null),
+                new AgentEvent.ToolResult("t1", "1 package x;\n2 class Login {}\n3 // more", false, null),
+                new AgentEvent.Todos(todos, null),
+                new AgentEvent.ToolUse("t2", "Edit", "{\"file_path\":\"" + file + "\"}", null),
+                new AgentEvent.Diff("t2", file, "if (name.isEmpty()) return;\nsignIn(name);",
+                        "if (name == null || name.isBlank()) return;\nsignIn(name);", false, null),
+                new AgentEvent.ToolResult("t2", "ok", false, null),
+                new AgentEvent.ToolUse("t3", "Bash", "{\"command\":\"mvn -q test\"}", null),
+                new AgentEvent.ToolResult("t3", "Tests run: 12, Failures: 0\nTests run: 4, Failures: 0\nTests run: 9, "
+                        + "Failures: 0\nTests run: 2, Failures: 0\nBUILD SUCCESS", false, null),
+                new AgentEvent.Permission("p1", "Bash", "{\"command\":\"git push\"}", "Bash(git push:*)", "any git push", "allowed once"),
+                new AgentEvent.Message("Fixed: blank names are now refused before sign-in.\n\n- `Login.java`: null-safe check\n"
+                        + "- tests pass", null),
+                new AgentEvent.Notice("🔗 bob ↔ jim linked by you.", "info"))) {
+            j.append(e);
+        }
+        j.close();
+    }
+
+    private static javafx.scene.control.ToggleButton toggle(MainWindow w, String text) {
+        for (javafx.scene.Node n : w.root().lookupAll(".toggle-button"))
+            if (n instanceof javafx.scene.control.ToggleButton t && text.equals(t.getText())) return t;
+        throw new IllegalStateException("no toggle " + text);
+    }
+
+    private static void run(Runnable r) throws Exception {
+        CountDownLatch l = new CountDownLatch(1);
+        Platform.runLater(() -> {
+            try { r.run(); } finally { l.countDown(); }
+        });
+        l.await(30, TimeUnit.SECONDS);
+    }
+
+    private static void shotAndClose(String title, String name) throws Exception {
+        Window w = Window.getWindows().stream().filter(x -> x instanceof Stage s && title.equals(s.getTitle())).findFirst()
+                .orElseThrow();
+        shot(name, w);
+        run(w::hide);
+    }
+
+    private static void shot(String name, Window w) throws Exception {
+        WritableImage[] img = new WritableImage[1];
+        run(() -> img[0] = w.getScene().snapshot(null));
+        PixelReader pr = img[0].getPixelReader();
+        int width = (int) img[0].getWidth(), height = (int) img[0].getHeight();
+        BufferedImage bi = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) bi.setRGB(x, y, pr.getArgb(x, y));
+        ImageIO.write(bi, "png", out.resolve(name + ".png").toFile());
+        System.out.println("wrote " + name);
+    }
+}

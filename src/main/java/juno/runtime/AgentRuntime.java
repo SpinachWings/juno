@@ -1,0 +1,1077 @@
+package juno.runtime;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import juno.comms.JunoMcpServer;
+import juno.comms.PermissionRules;
+import juno.git.Git;
+import juno.git.GitAccess;
+import juno.model.Agent;
+import juno.model.Agent.Status;
+import juno.model.Key;
+import juno.model.PullRequestEntry;
+import juno.model.Settings;
+import juno.model.SkillPack;
+import juno.provider.AgentEvent;
+import juno.provider.Provider;
+import juno.provider.claude.ClaudeCodeProvider;
+import juno.skills.SkillLibrary;
+import juno.store.AgentStore;
+import juno.store.AtomicFiles;
+import juno.store.Json;
+import juno.store.JunoHome;
+import juno.store.PrStore;
+import juno.store.TokenStore;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+
+/**
+ * All agents and their Claude Code processes (design §3, §10, §12). An agent is Claude Code with a name, folders,
+ * model, effort and keys; its status follows its output: a turn ends when Claude Code says so. Everything that matters
+ * after a crash (session id, status, rules) is saved as it happens, and every event goes to the conversation's journal.
+ *
+ * <p>Listeners are called on whichever thread the change happened on.
+ */
+public final class AgentRuntime implements JunoMcpServer.Calls {
+    static final long STOP_GRACE_MS = 10_000L;
+    /** Tools Juno never gets: she routes work, she doesn't do it (design §10). */
+    static final List<String> JUNO_DISALLOWED = List.of("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit");
+
+    public interface Listener {
+        /** The agent's saved state or meters changed. */
+        default void changed(Agent a) {}
+
+        /** A new event for the agent's pane. */
+        default void event(Agent a, AgentEvent e) {}
+
+        /** Plan limits from a rate-limit event. */
+        default void rateLimit(AgentEvent.RateLimit r) {}
+
+        /** The agent list changed (created / removed). */
+        default void agentsChanged() {}
+
+        /** A PR/MR was opened or an entry of the PRs tab was closed. */
+        default void prsChanged() {}
+
+        /** The agent's conversation was replaced (/new): reload its pane. */
+        default void conversationChanged(Agent a) {}
+
+        /** An agent was archived, restored or deleted from the archive. */
+        default void archiveChanged() {}
+    }
+
+    public enum Answer { ALLOW_ONCE, ALLOW_AGENT, DENY }
+
+    private final JunoHome home;
+    private final Provider provider;
+    private final Supplier<Settings> settings;
+    private final SkillLibrary skills;
+    private final AgentStore store;
+    private final JunoMcpServer mcp;
+    private final Orchestration orchestration;
+    private final HostAccess host;
+    private final PrStore prs;
+    private final Login login;
+    private final Map<String, LiveAgent> live = new ConcurrentHashMap<>();
+    private final List<Listener> listeners = new CopyOnWriteArrayList<>();
+    private final Map<String, Provider.VersionCheck> versions = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "juno-runtime-timer");
+        t.setDaemon(true);
+        return t;
+    });
+    private volatile AgentEvent.RateLimit rateLimit;
+    /** Set by {@link #shutdown()}: output still arriving from dying processes is dropped. */
+    private volatile boolean closed;
+    /** Every process started, so shutdown can wait for them all to end. */
+    private final Set<AgentProcess> started = ConcurrentHashMap.newKeySet();
+
+    public AgentRuntime(JunoHome home, Provider provider, Supplier<Settings> settings, SkillLibrary skills,
+                        TokenStore tokens) {
+        this.home = home;
+        this.provider = provider;
+        this.settings = settings;
+        this.skills = skills;
+        this.store = new AgentStore(home);
+        this.mcp = new JunoMcpServer(this);
+        this.orchestration = new Orchestration(this, new juno.comms.CommsStore(home.commsFile()));
+        this.host = new HostAccess(this, tokens);
+        this.prs = new PrStore(home.prsFile());
+        this.login = new Login(this, provider, () -> this.settings.get().effectiveClaudePath());
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    /** Loads the agents, marks those cut off by a crash or shutdown as interrupted (§12), starts the server. */
+    public void start() throws IOException {
+        for (Agent a : store.loadAll()) {
+            LiveAgent l = new LiveAgent(a);
+            live.put(a.id, l);
+            if (a.conversationId == null) a.conversationId = newConversationId();
+            loadJournal(l);
+            if (a.turnOpen || a.status == Status.WORKING || a.status == Status.PERMISSION) {
+                if (a.interruptReason == null || a.interruptReason.isBlank()) a.interruptReason = "Juno crashed";
+                a.turnOpen = false;
+                setStatus(l, Status.INTERRUPTED, a.interruptReason + " while " + a.name + " was working.");
+                notice(l, "⏸ " + a.interruptReason + " while " + a.name + " was working. /resume continues.", "bad");
+                a.unread = true;
+            }
+            JournalFiles.applyLimits(home, a, System.currentTimeMillis());
+            store.save(a);
+            refreshBranch(l);
+        }
+        for (Agent a : store.loadArchived()) JournalFiles.applyLimits(home.archivedAgentDir(a.id), a, System.currentTimeMillis());
+        if (!live.containsKey(Orchestration.JUNO)) createJuno();
+        mcp.start();
+        timer.scheduleWithFixedDelay(this::tick, 5, 5, TimeUnit.SECONDS);
+    }
+
+    /** Juno: the orchestrator, always there (design §3), in a private folder. */
+    private void createJuno() {
+        Agent j = new Agent();
+        j.id = Orchestration.JUNO;
+        j.name = "Juno";
+        j.colour = "#FF4FD8";
+        j.statusSince = System.currentTimeMillis();
+        j.conversationId = newConversationId();
+        LiveAgent l = new LiveAgent(j);
+        l.journal = new Journal(journalFile(j));
+        live.put(j.id, l);
+        store.save(j);
+    }
+
+    /** Ends every process; agents in the middle of a turn show as interrupted on the next start. */
+    public void shutdown() {
+        login.cancel();
+        closed = true;
+        for (LiveAgent l : live.values()) {
+            if (l.process != null) l.process.kill();
+            if (l.agent.turnOpen) l.agent.interruptReason = "Juno was closed";
+            cleanRun(l);
+            l.journal.close();
+            store.save(l.agent);
+        }
+        mcp.stop();
+        timer.shutdownNow();
+        // Let them go, so nothing holds their folders open (Windows) once Juno is gone.
+        long until = System.currentTimeMillis() + 3_000;
+        for (AgentProcess p : started) {
+            if (p.alive()) p.kill();
+            p.awaitExit(until - System.currentTimeMillis());
+        }
+    }
+
+    public void addListener(Listener l) {
+        listeners.add(l);
+    }
+
+    public void removeListener(Listener l) {
+        listeners.remove(l);
+    }
+
+    /** Every agent but Juno, oldest first. */
+    public List<Agent> agents() {
+        return all().stream().filter(a -> !Orchestration.isJuno(a)).toList();
+    }
+
+    /** Juno and every agent, Juno first. */
+    public List<Agent> all() {
+        return live.values().stream().map(l -> l.agent)
+                .sorted(Comparator.<Agent>comparingLong(a -> a.created).thenComparing(a -> a.name)).toList();
+    }
+
+    public Agent juno() {
+        return live.get(Orchestration.JUNO).agent;
+    }
+
+    public Orchestration orchestration() {
+        return orchestration;
+    }
+
+    public HostAccess host() {
+        return host;
+    }
+
+    /** The agent's live state, or null once it has been archived. */
+    public LiveAgent live(String agentId) {
+        return live.get(agentId);
+    }
+
+    public Optional<Agent> byName(String name) {
+        String n = normalise(name);
+        return all().stream().filter(a -> normalise(a.name).equals(n)).findFirst();
+    }
+
+    public AgentEvent.RateLimit rateLimit() {
+        return rateLimit;
+    }
+
+    public Settings settingsNow() {
+        return settings.get();
+    }
+
+    /** Names in commands ignore case and spaces (design §8). */
+    public static String normalise(String name) {
+        return name == null ? "" : name.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+    }
+
+    // ---------------------------------------------------------------- creating and editing
+
+    /** What an agent is set up with (design §7.5). */
+    public record AgentSetup(String name, String colour, List<String> folders, String model, String effort,
+                             String githubKeyId, String gitlabKeyId) {}
+
+    public Agent create(AgentSetup s) {
+        String problem = nameProblem(null, s.name());
+        if (problem != null) throw new IllegalArgumentException(problem);
+        Agent a = new Agent();
+        a.id = UUID.randomUUID().toString().substring(0, 8);
+        a.created = System.currentTimeMillis();
+        a.statusSince = a.created;
+        a.conversationId = newConversationId();
+        apply(a, s);
+        LiveAgent l = new LiveAgent(a);
+        l.journal = new Journal(journalFile(a));
+        live.put(a.id, l);
+        store.save(a);
+        refreshBranch(l);
+        listeners.forEach(Listener::agentsChanged);
+        return a;
+    }
+
+    /** Changes an agent's setup; the process restarts with its next message (never mid-turn). Null if done, else why not. */
+    public synchronized String edit(Agent a, AgentSetup s) {
+        String problem = nameProblem(a, s.name());
+        if (problem != null) return problem;
+        apply(a, s);
+        store.save(a);
+        refreshBranch(live.get(a.id));
+        listeners.forEach(x -> x.changed(a));
+        return null;
+    }
+
+    private static void apply(Agent a, AgentSetup s) {
+        if (!Orchestration.isJuno(a)) {
+            a.name = s.name().strip();
+            a.folders = new ArrayList<>(s.folders().stream().map(String::strip).filter(f -> !f.isEmpty()).distinct().toList());
+            a.githubKeyId = blankToNull(s.githubKeyId());
+            a.gitlabKeyId = blankToNull(s.gitlabKeyId());
+        }
+        a.colour = s.colour() == null || s.colour().isBlank() ? a.colour : s.colour();
+        a.model = s.model() == null ? "" : s.model().strip();
+        a.effort = s.effort() == null ? "" : s.effort().strip();
+    }
+
+    private String nameProblem(Agent self, String name) {
+        if (self != null && Orchestration.isJuno(self)) return null;
+        if (name == null || name.isBlank()) return "Give the agent a name.";
+        if (normalise(name).equals("juno") || normalise(name).equals("all")) return name.strip() + " is taken.";
+        Optional<Agent> other = byName(name);
+        if (other.isPresent() && other.get() != self) return "There's already an agent called " + name.strip() + ".";
+        if (store.loadArchived().stream().anyMatch(a -> normalise(a.name).equals(normalise(name)))) {
+            return "An archived agent is called " + name.strip() + ": restore it, or delete it from the archive first.";
+        }
+        return null;
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s;
+    }
+
+    // ---------------------------------------------------------------- messages
+
+    /**
+     * Sends a message: into the running turn when the agent is working (Claude Code reads it when its current step
+     * ends, as when you type while it works), else as the start of a new turn. {@code from}: "user", or who else.
+     */
+    public synchronized void send(Agent a, String text, String from) {
+        LiveAgent l = live.get(a.id);
+        if (l == null) return;
+        if (from.equals("user")) orchestration.fromUser(a);
+        if (a.turnOpen && l.running()) {
+            record(l, new AgentEvent.UserText(text, from));
+            l.process.send(provider.userMessage(text));
+            return;
+        }
+        startTurn(l, text, from);
+    }
+
+    private void startTurn(LiveAgent l, String text, String from) {
+        Agent a = l.agent;
+        if (!ensureProcess(l)) return;
+        String sent = text;
+        if (!a.notices.isEmpty()) {
+            // Notices ride along with the next message (link changes, the loop guard).
+            String notes = String.join("\n\n", a.notices);
+            a.notices.clear();
+            record(l, new AgentEvent.UserText(notes, "notice"));
+            sent = notes + "\n\n" + text;
+        }
+        record(l, new AgentEvent.UserText(text, from));
+        l.process.send(provider.userMessage(sent));
+        l.stopRequested = false;
+        a.turnOpen = true;
+        a.interruptReason = "";
+        setStatus(l, Status.WORKING, "");
+        store.save(a);
+    }
+
+    /** Starts the process if needed (resuming the conversation). False if it couldn't start (the status says why). */
+    private boolean ensureProcess(LiveAgent l) {
+        Agent a = l.agent;
+        String launch = launchFingerprint(a);
+        if (l.running() && !a.turnOpen && !launch.equals(l.launched)) stopProcess(l);
+        if (l.running()) return true;
+        String exe = settings.get().effectiveClaudePath();
+        Provider.VersionCheck v = versions.computeIfAbsent(exe, provider::checkVersion);
+        if (!v.ok()) {
+            versions.remove(exe);
+            fail(l, v.message());
+            return false;
+        }
+        try {
+            List<Path> folders = folders(a);
+            Files.createDirectories(folders.get(0));
+            Path run = home.agentRunDir(a.id);
+            Files.createDirectories(run);
+            boolean juno = Orchestration.isJuno(a);
+            Path sys = run.resolve("system-prompt.md");
+            AtomicFiles.writeString(sys, AgentPrompts.systemPrompt(a, orchestration.contactsText(a)));
+            l.token = mcp.register(a.id);
+            Map<String, String> hostServers = juno ? Map.of() : host.servers(a, mcp.hostBase());
+            Path mcpFile = run.resolve("mcp.json");
+            AtomicFiles.writeString(mcpFile, provider.mcpConfig(mcp.url(), l.token, hostServers));
+            Path helper = run.resolve("git-credential.sh");
+            AtomicFiles.writeString(helper, GitAccess.helperScript(mcp.credentialUrl(), l.token));
+            Path plugins = juno ? null : provider.writeSkills(run.resolve("plugins"), skillSets());
+            List<String> allowed = new ArrayList<>();
+            for (String tool : JunoMcpServer.TOOLS) {
+                if (!tool.equals("request_permission") && orchestration.refusal(a, tool) == null) {
+                    allowed.add("mcp__" + ClaudeCodeProvider.JUNO_SERVER + "__" + tool);
+                }
+            }
+            if (!juno) allowed.addAll(host.readRules(a));
+            a.rules.forEach(r -> allowed.add(r.rule));
+            Provider.LaunchSpec spec = new Provider.LaunchSpec(exe, folders.get(0), folders.subList(1, folders.size()),
+                    a.model, a.effort, allowed, juno ? JUNO_DISALLOWED : List.of(), sys, mcpFile, juno, plugins,
+                    a.sessionId, a.id, juno ? Map.of() : host.gitEnvironment(a, helper), !juno);
+            AgentProcess[] self = new AgentProcess[1];
+            l.process = self[0] = AgentProcess.start(provider, spec,
+                    home.logsDir(a.id).resolve(a.conversationId + ".log"), e -> onEvent(l, self[0], e));
+            started.removeIf(x -> !x.alive());
+            started.add(l.process);
+            l.launched = launch;
+            l.lastActivity = System.currentTimeMillis();
+            return true;
+        } catch (IOException | RuntimeException e) {
+            cleanRun(l);
+            fail(l, "Couldn't start " + a.name + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** What a launch depends on: a change restarts the process at the next message. */
+    private String launchFingerprint(Agent a) {
+        return String.join("|", a.folders) + "|" + a.model + "|" + a.effort + "|" + a.githubKeyId + "|" + a.gitlabKeyId
+                + "|" + settings.get().effectiveClaudePath() + "|"
+                + String.join(",", settings.get().skillPacks.stream().map(p -> p.id).toList());
+    }
+
+    /** Whether the next message restarts the process to apply changed settings. */
+    public boolean pendingRestart(Agent a) {
+        LiveAgent l = live.get(a.id);
+        return l != null && l.running() && !launchFingerprint(a).equals(l.launched);
+    }
+
+    private List<Provider.SkillSet> skillSets() {
+        List<Provider.SkillSet> out = new ArrayList<>();
+        for (SkillPack pack : settings.get().skillPacks) {
+            List<String> names = skills.skillsOf(pack);
+            if (!names.isEmpty()) out.add(new Provider.SkillSet(pack.id, pack.name, skills.packDir(pack).resolve("skills"), names));
+        }
+        return out;
+    }
+
+    /** A PR/MR was opened through the host proxy: it goes into the PRs tab until the user closes it (design §9). */
+    void prOpened(LiveAgent l, Key.Kind kind, JsonNode sent, JsonNode result) {
+        PullRequestEntry e = PullRequestEntry.fromOpen(kind, sent, result, l.agent);
+        prs.add(e);
+        listeners.forEach(Listener::prsChanged);
+    }
+
+    /** The PRs/MRs agents opened that you have not closed yet. */
+    public List<PullRequestEntry> pullRequests() {
+        return prs.list();
+    }
+
+    /** Closes an entry of the PRs tab; the PR/MR itself is untouched. */
+    public void closePullRequest(String id) {
+        prs.remove(id);
+        listeners.forEach(Listener::prsChanged);
+    }
+
+    private void fail(LiveAgent l, String message) {
+        l.agent.turnOpen = false;
+        notice(l, message, "bad");
+        setStatus(l, Status.FAILED, message);
+        l.agent.unread = true;
+        store.save(l.agent);
+    }
+
+    // ---------------------------------------------------------------- events
+
+    /** {@code from} is the process the event came from; events of a replaced process are dropped. */
+    private void onEvent(LiveAgent l, AgentProcess from, AgentEvent e) {
+        if (closed) return;
+        synchronized (this) {
+            if (from != null && from != l.process) return;
+            Agent a = l.agent;
+            l.lastActivity = System.currentTimeMillis();
+            switch (e) {
+                case AgentEvent.SessionStarted s -> {
+                    if (!s.sessionId().equals(a.sessionId) || !a.sessions.contains(s.sessionId())) {
+                        a.sessionId = s.sessionId();
+                        if (!a.sessions.contains(a.sessionId)) a.sessions.add(a.sessionId);
+                        store.save(a);
+                    }
+                    return; // not shown
+                }
+                case AgentEvent.RateLimit r -> {
+                    rateLimit = r;
+                    listeners.forEach(x -> x.rateLimit(r));
+                    return;
+                }
+                case AgentEvent.Background b -> {
+                    return; // background work doesn't hold the turn open; its later output opens a new one
+                }
+                case AgentEvent.Usage u -> usage(l, u);
+                case AgentEvent.Result r -> closeTurn(l, r);
+                case AgentEvent.Exited x -> {
+                    exited(l, x);
+                    return;
+                }
+                case AgentEvent.Message m -> {
+                    if (m.parent() == null) l.lastReply = m.text();
+                    if (!a.turnOpen) openTurn(l);
+                }
+                case AgentEvent.ToolUse t -> {
+                    if (!a.turnOpen) openTurn(l);
+                }
+                default -> { }
+            }
+        }
+        record(l, e);
+    }
+
+    /** Output arriving with no turn open (e.g. background work finishing) starts one. */
+    private void openTurn(LiveAgent l) {
+        l.agent.turnOpen = true;
+        setStatus(l, Status.WORKING, "");
+        store.save(l.agent);
+    }
+
+    private void usage(LiveAgent l, AgentEvent.Usage u) {
+        if (u.turnTotal()) {
+            if (u.contextWindow() > 0) l.contextWindow = u.contextWindow();
+            l.lastTurnCost = u.costUsd();
+            l.conversationCost += u.costUsd();
+            l.lastTurnTokens = l.turnTokens;
+            l.turnTokens = 0;
+        } else {
+            l.contextTokens = u.contextTokens();
+            l.lastInput = u.input();
+            l.lastOutput = u.output();
+            l.lastCacheRead = u.cacheRead();
+            l.lastCacheWrite = u.cacheWrite();
+            long t = u.input() + u.output() + u.cacheRead() + u.cacheWrite();
+            l.turnTokens += t;
+            l.conversationTokens += t;
+        }
+        listeners.forEach(x -> x.changed(l.agent));
+    }
+
+    // ---------------------------------------------------------------- signing Claude Code in
+
+    /** {@code /login} in {@code a}'s pane; an error to show, or null. */
+    public String login(Agent a) {
+        return login.start(a);
+    }
+
+    /** Whether a login runs in {@code a}'s pane: what is typed there is its code, not a message. */
+    public boolean loginRunningIn(Agent a) {
+        return login.runningIn(a);
+    }
+
+    public void loginInput(String code) {
+        login.input(code);
+    }
+
+    public void cancelLogin() {
+        login.cancel();
+    }
+
+    /** {@code /logout}: signs Claude Code out off the UI thread; the outcome shows in {@code a}'s pane. */
+    public void logout(Agent a) {
+        Thread t = new Thread(() -> {
+            String said = login.logout();
+            say(a, said, said.startsWith("Signed") ? "warn" : "bad");
+        }, "juno-logout");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Whether Claude Code is signed in, and as whom (Settings → Claude Code). Runs a process: not on the UI thread. */
+    public Provider.AuthStatus authStatus() {
+        return provider.authStatus(settings.get().effectiveClaudePath());
+    }
+
+    /** Claude Code's error says its login is gone (expired, revoked, or never made in that config folder). */
+    static boolean loginExpired(String error) {
+        String e = error.toLowerCase(java.util.Locale.ROOT);
+        return e.contains("authenticate") || e.contains("oauth") || e.contains("/login") || e.contains("not logged in")
+                || e.contains("invalid api key");
+    }
+
+    /** What to do about it: log in again, in the config folder the agents use. */
+    String loginHint() {
+        return "Claude Code isn't signed in for agents (config folder: " + provider.configFolder() + "): /login signs "
+                + "it in from here.";
+    }
+
+    /** Claude Code ended the turn: Done (or Failed, or Interrupted when you stopped it). */
+    private void closeTurn(LiveAgent l, AgentEvent.Result r) {
+        Agent a = l.agent;
+        if (!a.turnOpen && r != null) return;
+        a.turnOpen = false;
+        if (l.stopRequested) {
+            l.stopRequested = false;
+            a.interruptReason = "you stopped it";
+            setStatus(l, Status.INTERRUPTED, "Stopped by you.");
+            notice(l, "Stopped. /resume continues where it left off.", "warn");
+        } else if (r != null && r.error()) {
+            String why = r.text() == null || r.text().isBlank() ? "The turn failed (" + r.kind() + ")."
+                    : AgentPrompts.oneLine(r.text());
+            notice(l, why + (loginExpired(why) ? " " + loginHint() : "") + " /resume tries again.", "bad");
+            a.interruptReason = why;
+            setStatus(l, Status.FAILED, why);
+        } else {
+            setStatus(l, Status.DONE, "");
+        }
+        a.unread = true;
+        store.save(a);
+        refreshBranch(l);
+        JournalFiles.applyLimits(home, a, System.currentTimeMillis());
+        orchestration.turnEnded(l);
+    }
+
+    private void exited(LiveAgent l, AgentEvent.Exited x) {
+        Agent a = l.agent;
+        boolean expected = "stopped".equals(x.detail()) || l.process == null;
+        cancelPermissions(l, "the process ended");
+        cleanRun(l);
+        l.process = null;
+        if (!expected && a.turnOpen) {
+            String why = x.detail() == null || x.detail().isBlank()
+                    ? "the process ended unexpectedly (exit " + x.code() + ")" : launchError(x.detail());
+            a.turnOpen = false;
+            a.interruptReason = why;
+            record(l, new AgentEvent.Notice("Interrupted: " + why + ". /resume continues.", "bad"));
+            setStatus(l, Status.INTERRUPTED, why);
+            a.unread = true;
+            store.save(a);
+        } else if (!expected && x.code() != 0) {
+            record(l, new AgentEvent.Notice("The process ended (exit " + x.code() + ")"
+                    + (x.detail() == null || x.detail().isBlank() ? "." : ": " + AgentPrompts.oneLine(x.detail())), "warn"));
+        }
+        listeners.forEach(z -> z.changed(a));
+    }
+
+    /** "if a launch fails on an unknown flag, the error names the flag and the version" (design §10). */
+    private String launchError(String stderr) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("unknown option '([^']+)'").matcher(stderr);
+        if (m.find()) {
+            String version = versions.values().stream().map(Provider.VersionCheck::version).findFirst().orElse("?");
+            return "Claude Code " + version + " doesn't know the flag " + m.group(1);
+        }
+        return AgentPrompts.oneLine(stderr);
+    }
+
+    // ---------------------------------------------------------------- commands
+
+    /** /stop: interrupts the current turn; the conversation is kept. Null if done, else why not. */
+    public synchronized String stop(Agent a) {
+        LiveAgent l = live.get(a.id);
+        if (l == null || !l.running() || !a.turnOpen) return a.name + " isn't working.";
+        l.stopRequested = true;
+        cancelPermissions(l, "the user stopped you");
+        l.process.send(provider.interrupt("stop-" + System.currentTimeMillis()));
+        AgentProcess p = l.process;
+        timer.schedule(() -> {
+            synchronized (this) {
+                if (l.process == p && a.turnOpen && l.stopRequested) {
+                    p.kill();
+                    closeTurn(l, null);
+                }
+            }
+        }, STOP_GRACE_MS, TimeUnit.MILLISECONDS);
+        return null;
+    }
+
+    /** /resume: continues an interrupted or failed agent, with a recap of what it had done (design §12). */
+    public synchronized String resume(Agent a) {
+        LiveAgent l = live.get(a.id);
+        if (a.turnOpen) return a.name + " is working.";
+        if (a.status != Status.INTERRUPTED && a.status != Status.FAILED) {
+            return "There's nothing to resume: " + a.name + " wasn't interrupted.";
+        }
+        startTurn(l, AgentPrompts.recap(a, l.history(), folders(a).get(0)), "recap");
+        return null;
+    }
+
+    /** /new: the next message starts a new conversation (like Claude Code's /clear). */
+    public synchronized String newConversation(Agent a) {
+        LiveAgent l = live.get(a.id);
+        if (a.turnOpen) return "Not while " + a.name + " is working.";
+        stopProcess(l);
+        a.sessionId = null;
+        a.conversationId = newConversationId();
+        a.awaitingReport = null;
+        loadJournal(l);
+        setStatus(l, Status.IDLE, "");
+        JournalFiles.applyLimits(home, a, System.currentTimeMillis());
+        store.save(a);
+        listeners.forEach(x -> x.conversationChanged(a));
+        return null;
+    }
+
+    /** /compact: Claude Code's own. */
+    public synchronized String compact(Agent a) {
+        if (a.turnOpen) return "Not while " + a.name + " is working.";
+        if (a.sessionId == null) return "There's no conversation to compact yet.";
+        startTurn(live.get(a.id), provider.compactMessage(), "compact");
+        return null;
+    }
+
+    // ---------------------------------------------------------------- permissions (design §7.4)
+
+    @Override
+    public ObjectNode requestPermission(String agentId, String tool, JsonNode input, String toolUseId) {
+        LiveAgent l = live.get(agentId);
+        if (l == null) return deny(AgentPrompts.agentGone());
+        Agent a = l.agent;
+        Path folder = folders(a).get(0);
+        for (Agent.AgentRule r : List.copyOf(a.rules)) {
+            if (PermissionRules.allows(List.of(r.rule), tool, input, folder)) return allow(input);
+        }
+        PermissionRules.Proposal proposal = PermissionRules.propose(tool, input, folder);
+        String id = toolUseId == null || toolUseId.isBlank() ? UUID.randomUUID().toString() : toolUseId;
+        LiveAgent.PendingPermission pending = new LiveAgent.PendingPermission(id, tool, input, proposal.rule(),
+                proposal.description());
+        synchronized (this) {
+            synchronized (l.permissions) {
+                l.permissions.put(id, pending);
+            }
+            record(l, new AgentEvent.Permission(id, tool, input.toString(), proposal.rule(), proposal.description(), null));
+            setStatus(l, Status.PERMISSION, tool);
+            a.unread = true;
+            store.save(a);
+        }
+        try {
+            return pending.answer.get();
+        } catch (Exception e) {
+            return deny(AgentPrompts.result("request_permission", "denied", Map.of()));
+        } finally {
+            synchronized (l.permissions) {
+                l.permissions.remove(id);
+            }
+        }
+    }
+
+    /** Answers a pending permission request. {@code rule} is the (edited) rule for "always allow". Null if done. */
+    public synchronized String answer(Agent a, String requestId, Answer answer, String rule) {
+        LiveAgent l = live.get(a.id);
+        if (l == null) return null;
+        LiveAgent.PendingPermission pp;
+        synchronized (l.permissions) {
+            pp = requestId == null ? l.permissions.values().stream().findFirst().orElse(null) : l.permissions.get(requestId);
+        }
+        if (pp == null) return "There's no permission request waiting.";
+        String r = rule == null || rule.isBlank() ? pp.proposedRule : rule.strip();
+        if (answer == Answer.ALLOW_AGENT && !PermissionRules.valid(r)) return "`" + r + "` isn't a valid rule.";
+        String outcome = switch (answer) {
+            case ALLOW_ONCE -> "allowed once";
+            case ALLOW_AGENT -> {
+                a.rules.add(new Agent.AgentRule(r, PermissionRules.describe(r)));
+                yield "always allowed for " + a.name + ": " + r;
+            }
+            case DENY -> "denied";
+        };
+        record(l, new AgentEvent.Permission(pp.id, pp.tool, pp.input.toString(), r, PermissionRules.describe(r), outcome));
+        pp.answer.complete(answer == Answer.DENY
+                ? deny(AgentPrompts.result("request_permission", "denied", Map.of())) : allow(pp.input));
+        if (l.pendingPermissions().size() <= 1 && a.turnOpen) setStatus(l, Status.WORKING, "");
+        store.save(a);
+        return null;
+    }
+
+    private void cancelPermissions(LiveAgent l, String why) {
+        for (LiveAgent.PendingPermission pp : l.pendingPermissions()) {
+            record(l, new AgentEvent.Permission(pp.id, pp.tool, pp.input.toString(), pp.proposedRule,
+                    pp.proposedDescription, "cancelled"));
+            pp.answer.complete(deny(AgentPrompts.result("request_permission", "cancelled", Map.of("reason", why))));
+        }
+    }
+
+    private static ObjectNode allow(JsonNode input) {
+        ObjectNode o = Json.MAPPER.createObjectNode();
+        o.put("behavior", "allow");
+        o.set("updatedInput", input);
+        return o;
+    }
+
+    private static ObjectNode deny(String message) {
+        ObjectNode o = Json.MAPPER.createObjectNode();
+        o.put("behavior", "deny");
+        o.put("message", message);
+        return o;
+    }
+
+    public synchronized void removeRule(Agent a, Agent.AgentRule rule) {
+        a.rules.remove(rule);
+        saved(a);
+    }
+
+    // ---------------------------------------------------------------- the archive (design §7.6)
+
+    /**
+     * Takes the agent off the board into the archive: its process stops, its links go, and its folder under
+     * {@code agents/} (state, journals, logs, rules, session id) moves to {@code archive/} as it is. Null if done.
+     */
+    public synchronized String archive(Agent a) {
+        LiveAgent l = live.get(a.id);
+        if (l == null) return null;
+        if (Orchestration.isJuno(a)) return "Juno can't be archived.";
+        cancelPermissions(l, "the agent was archived");
+        if (l.process != null) {
+            AgentProcess p = l.process;
+            l.process = null;
+            p.kill();
+        }
+        cleanRun(l);
+        l.journal.close();
+        a.turnOpen = false;
+        a.archivedAt = System.currentTimeMillis();
+        if (a.status == Status.WORKING || a.status == Status.PERMISSION) a.status = Status.INTERRUPTED;
+        store.save(a);
+        try {
+            Files.createDirectories(home.archiveDir());
+            Files.move(home.agentDir(a.id), home.archivedAgentDir(a.id));
+        } catch (IOException e) {
+            a.archivedAt = 0;
+            store.save(a);
+            l.journal = new Journal(journalFile(a));
+            return "Couldn't archive " + a.name + ": " + e.getMessage();
+        }
+        live.remove(a.id);
+        orchestration.leftBoard(a);
+        listeners.forEach(Listener::agentsChanged);
+        listeners.forEach(Listener::archiveChanged);
+        return null;
+    }
+
+    /** The archived agents, most recently archived first. */
+    public List<Agent> archived() {
+        return store.loadArchived();
+    }
+
+    /** Puts an archived agent back on the board with its conversation, which /resume or a message continues. */
+    public synchronized String restore(String id) {
+        Agent a = archived().stream().filter(x -> x.id.equals(id)).findFirst().orElse(null);
+        if (a == null) return "That agent isn't in the archive any more.";
+        if (byName(a.name).isPresent()) return "There's already an agent called " + a.name + " on the board.";
+        try {
+            Files.move(home.archivedAgentDir(id), home.agentDir(id));
+        } catch (IOException e) {
+            return "Couldn't restore " + a.name + ": " + e.getMessage();
+        }
+        a.archivedAt = 0;
+        a.unread = false;
+        LiveAgent l = new LiveAgent(a);
+        loadJournal(l);
+        live.put(a.id, l);
+        store.save(a);
+        refreshBranch(l);
+        listeners.forEach(Listener::agentsChanged);
+        listeners.forEach(Listener::archiveChanged);
+        return null;
+    }
+
+    /**
+     * Deletes an archived agent for good: everything Juno kept for it, and Claude Code's own transcripts of every
+     * conversation it had. Its folders are untouched. Null if done.
+     */
+    public synchronized String deleteArchived(String id) {
+        Agent a = archived().stream().filter(x -> x.id.equals(id)).findFirst().orElse(null);
+        if (a == null) return null;
+        try {
+            java.util.Set<String> ids = new java.util.LinkedHashSet<>(a.sessions);
+            if (a.sessionId != null) ids.add(a.sessionId);
+            for (String session : ids) {
+                for (Path t : transcripts(session)) {
+                    if (Files.isDirectory(t)) deleteTree(t);
+                    else Files.deleteIfExists(t);
+                }
+            }
+            deleteTree(home.archivedAgentDir(id));
+        } catch (IOException e) {
+            return "Couldn't delete everything of " + a.name + ": " + e.getMessage();
+        } finally {
+            listeners.forEach(Listener::archiveChanged);
+        }
+        return null;
+    }
+
+    /** Claude Code's files for a session: {@code projects/<project>/<session>.jsonl} and a folder of the same name. */
+    private List<Path> transcripts(String sessionId) throws IOException {
+        List<Path> out = new ArrayList<>();
+        Path projects = provider.configFolder().resolve("projects");
+        if (!Files.isDirectory(projects)) return out;
+        try (var dirs = Files.list(projects)) {
+            for (Path d : dirs.toList()) {
+                for (Path t : List.of(d.resolve(sessionId + ".jsonl"), d.resolve(sessionId))) if (Files.exists(t)) out.add(t);
+            }
+        }
+        return out;
+    }
+
+    /** The last reply in an archived agent's conversation, for the archive's list; "" if there is none. */
+    public String lastReply(Agent archived) {
+        String last = "";
+        for (Journal.Entry e : Journal.read(home.archivedAgentDir(archived.id).resolve("journal")
+                .resolve(archived.conversationId + ".jsonl"))) {
+            if (e.event() instanceof AgentEvent.Message m && m.parent() == null) last = m.text();
+        }
+        return last;
+    }
+
+    static void deleteTree(Path dir) throws IOException {
+        try (var walk = Files.walk(dir)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.deleteIfExists(p);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- timers and helpers
+
+    private void tick() {
+        try {
+            long now = System.currentTimeMillis();
+            synchronized (this) {
+                for (LiveAgent l : live.values()) {
+                    if (l.running() && !l.agent.turnOpen && l.pendingPermissions().isEmpty()
+                            && now - l.lastActivity > settings.get().idleMillis()) {
+                        stopProcess(l); // the next message resumes the conversation
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            System.err.println("Runtime tick failed: " + e);
+        }
+    }
+
+    private void stopProcess(LiveAgent l) {
+        if (l.process != null) {
+            AgentProcess p = l.process;
+            l.process = null;
+            p.close();
+        }
+        cleanRun(l);
+    }
+
+    /** The per-process files hold the MCP token: deleted when the process ends (design §12). */
+    private void cleanRun(LiveAgent l) {
+        mcp.unregister(l.token);
+        l.token = null;
+        synchronized (l.upstreams) {
+            l.upstreams.clear();
+        }
+        Path run = home.agentRunDir(l.agent.id);
+        try {
+            if (Files.exists(run)) deleteTree(run);
+        } catch (IOException e) {
+            System.err.println("Couldn't clean " + run + ": " + e.getMessage());
+        }
+    }
+
+    void setStatus(LiveAgent l, Status s, String detail) {
+        Agent a = l.agent;
+        if (a.status != s) a.statusSince = System.currentTimeMillis();
+        a.status = s;
+        a.statusDetail = detail == null ? "" : detail;
+        listeners.forEach(x -> x.changed(a));
+    }
+
+    /** The user looked at the pane: the unread dot goes, and Done becomes Idle. */
+    public synchronized void markRead(Agent a) {
+        LiveAgent l = live.get(a.id);
+        if (l == null || (!a.unread && a.status != Status.DONE)) return;
+        a.unread = false;
+        if (a.status == Status.DONE) setStatus(l, Status.IDLE, "");
+        store.save(a);
+        listeners.forEach(x -> x.changed(a));
+    }
+
+    /** Saves agent changes made elsewhere and tells listeners. */
+    public void saved(Agent a) {
+        store.save(a);
+        listeners.forEach(x -> x.changed(a));
+    }
+
+    void notice(LiveAgent l, String text, String level) {
+        record(l, new AgentEvent.Notice(text, level));
+    }
+
+    /** A pane-only line (e.g. a command's answer); journalled like everything else. */
+    public void say(Agent a, String text, String level) {
+        LiveAgent l = live.get(a.id);
+        if (l != null) notice(l, text, level);
+    }
+
+    private void record(LiveAgent l, AgentEvent e) {
+        l.journal.append(e);
+        synchronized (l.history) {
+            l.history.add(e);
+        }
+        listeners.forEach(x -> x.event(l.agent, e));
+    }
+
+    /** Opens the current conversation's journal and rebuilds history and meters from it. */
+    private void loadJournal(LiveAgent l) {
+        if (l.journal != null) l.journal.close();
+        l.journal = new Journal(journalFile(l.agent));
+        synchronized (l.history) {
+            l.history.clear();
+        }
+        l.contextTokens = l.conversationTokens = l.lastTurnTokens = l.turnTokens = 0;
+        l.conversationCost = l.lastTurnCost = 0;
+        l.lastReply = "";
+        for (Journal.Entry e : Journal.read(l.journal.file())) {
+            AgentEvent ev = e.event();
+            synchronized (l.history) {
+                l.history.add(ev);
+            }
+            if (ev instanceof AgentEvent.Usage u) usage(l, u);
+            if (ev instanceof AgentEvent.Message m && m.parent() == null) l.lastReply = m.text();
+        }
+    }
+
+    /** The agent's folders, first = working folder; a private one under {@code ~/.juno} when it has none (design §3). */
+    public List<Path> folders(Agent a) {
+        List<Path> out = new ArrayList<>();
+        for (String f : a.folders) {
+            try {
+                out.add(Path.of(f));
+            } catch (java.nio.file.InvalidPathException e) {
+                // an unusable path is skipped
+            }
+        }
+        if (out.isEmpty()) out.add(home.agentHome(a.id));
+        return out;
+    }
+
+    /** Looks up the branch checked out in the agent's first folder off the calling thread; tells listeners if it changed. */
+    private void refreshBranch(LiveAgent l) {
+        if (closed || l == null) return;
+        timer.execute(() -> {
+            try {
+                Agent a = l.agent;
+                if (a.folders.isEmpty()) return;
+                Path f = Path.of(a.folders.get(0));
+                String b = Files.isDirectory(f) && Git.isRepository(f) ? Git.currentBranch(f) : "";
+                if (!b.equals(a.branch)) {
+                    a.branch = b;
+                    store.save(a);
+                    listeners.forEach(x -> x.changed(a));
+                }
+            } catch (RuntimeException e) {
+                // a pane label; never worth failing for
+            }
+        });
+    }
+
+    private Path journalFile(Agent a) {
+        return home.journalsDir(a.id).resolve(a.conversationId + ".jsonl");
+    }
+
+    private static String newConversationId() {
+        return java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+                + "-" + UUID.randomUUID().toString().substring(0, 4);
+    }
+
+    // ---------------------------------------------------------------- Juno's MCP server (design §4.4)
+
+    @Override
+    public String refusal(String agentId, String tool) {
+        LiveAgent l = live.get(agentId);
+        if (l == null) return AgentPrompts.agentGone();
+        return orchestration.refusal(l.agent, tool);
+    }
+
+    @Override
+    public JunoMcpServer.Reply call(String agentId, String tool, JsonNode args) {
+        return orchestration.call(agentId, tool, args);
+    }
+
+    @Override
+    public ArrayNode hostTools(String agentId, String server) {
+        return host.tools(agentId, server);
+    }
+
+    @Override
+    public ObjectNode hostCall(String agentId, String server, String tool, JsonNode args) {
+        return host.call(agentId, server, tool, args);
+    }
+
+    @Override
+    public String gitCredential(String agentId, String request) {
+        return host.gitCredential(agentId, request);
+    }
+
+    /**
+     * A notice for the agent (a link change, the loop guard): into its running turn at once when it is working, as a
+     * message typed mid-turn would be; otherwise with its next message. It never starts a turn by itself.
+     */
+    synchronized void notify(Agent a, String text) {
+        LiveAgent l = live.get(a.id);
+        if (l != null && a.turnOpen && l.running()) {
+            record(l, new AgentEvent.UserText(text, "notice"));
+            l.process.send(provider.userMessage(text));
+            return;
+        }
+        a.notices.add(text);
+        store.save(a);
+    }
+
+    /** For tests: the MCP server's URL. */
+    public String mcpUrl() {
+        return mcp.url();
+    }
+}
