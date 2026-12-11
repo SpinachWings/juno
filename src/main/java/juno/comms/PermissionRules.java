@@ -9,7 +9,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Tool rules in Claude Code's syntax (design §7.5): {@code Tool}, {@code Bash(prefix:*)}, {@code Bash(exact)},
+ * Tool rules in Claude Code's syntax (design §7.4): {@code Tool}, {@code Bash(prefix:*)}, {@code Bash(exact)},
  * {@code Edit(glob)} for file tools (relative to the agent's folder, or absolute), {@code WebFetch(domain:host)},
  * {@code mcp__server} / {@code mcp__server__tool}. A compound Bash command is allowed only if every part matches,
  * and disallowed if any part does.
@@ -190,7 +190,7 @@ public final class PermissionRules {
     }
 
     /**
-     * The default rule to save (design §7.5): program plus first word for commands ({@code Bash(npm install:*)}),
+     * The default rule to save (design §7.4): program plus first word for commands ({@code Bash(npm install:*)}),
      * the folder for file tools ({@code Edit(src/**)}), the domain for fetches, else the tool.
      */
     public static Proposal propose(String tool, JsonNode input, Path folder) {

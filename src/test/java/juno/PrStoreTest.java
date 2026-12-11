@@ -10,7 +10,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The PRs tab's list (design §7.11): newest first, kept across restarts, removed only when closed. */
+/** The PRs tab's list (design §9): newest first, kept across restarts, removed only when closed. */
 class PrStoreTest {
     @TempDir Path dir;
 

@@ -15,7 +15,7 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 
-/** Settings → About (design §5.5): everything a user needs to know, on one page. Also shown on the first start. */
+/** Settings → About (design §5.1): everything a user needs to know, on one page. */
 public final class AboutTab extends ScrollPane {
     private final VBox box = new VBox(8);
 
@@ -41,7 +41,7 @@ public final class AboutTab extends ScrollPane {
                 + "of a row to share its width differently. Drag a pane's top bar onto another pane to swap them.");
         bullet("Double-click a top bar (or ⤢) to fill the board; Esc restores it. ✕ hides an agent: it keeps running, and "
                 + "the Agents list shows it again.");
-        bullet("⋯ opens the agent's settings: name, colour, folders, model, effort, GitHub/GitLab key, the rules you "
+        bullet("⋯ (on the pane, or beside the agent in the Agents list) opens the agent's settings: name, colour, folders, model, effort, GitHub/GitLab key, the rules you "
                 + "always allowed, and Archive.");
         bullet("The Inbox lists what waits for you: permission requests, failures and interruptions. The meter at the top "
                 + "right shows your Claude plan's usage limits.");
@@ -64,7 +64,8 @@ public final class AboutTab extends ScrollPane {
                 case WORKING -> "In the middle of a turn.";
                 case DONE -> "Finished its turn; becomes Idle once you've looked at its pane.";
                 case PERMISSION -> "Waiting for your answer to a permission request.";
-                case FAILED -> "Couldn't start, or the turn ended with an error (shown in the pane). /resume tries again.";
+                case FAILED -> "Couldn't start, or the turn ended with an error (shown in the pane). /resume tries again; "
+                        + "/login first if Claude Code isn't signed in.";
                 case INTERRUPTED -> "You stopped it, or Juno closed or crashed mid-turn. /resume continues it.";
             }));
         }
@@ -78,8 +79,10 @@ public final class AboutTab extends ScrollPane {
                 + "and she sums it up for you. /assign gives a task without spending her tokens.");
         bullet("Reports: she can ask one agent or all of them where they stand (/report).");
         bullet("Links: two agents can message each other only while linked (/cantalkto, /stoptalkingto, or ask Juno). "
-                + "Every agent can always message Juno. A chain of 10 messages between agents without a message from you "
-                + "stops; a message from you to either agent resets it.");
+                + "A working agent hears of a new link at once, an idle one with its next message; /cantalkto jim <message> "
+                + "sends this agent a message with the link, e.g. what to work out with jim. Every agent can always message "
+                + "Juno. A chain of messages between agents (10 by default; Settings → Claude Code) without a message "
+                + "from you stops; a message from you to either agent resets it.");
 
         section("Commands");
         text("Anything else you type, including Claude Code's own /commands and your skills, goes to the agent.");
@@ -95,7 +98,9 @@ public final class AboutTab extends ScrollPane {
         bullet("+ Folder adds any folder: notes, a project, your whole dev directory. Expand and collapse them, re-order "
                 + "them with ↑ / ↓ or by dragging, and remove them from the list (nothing on disk is deleted).");
         bullet("Cut (Ctrl+X), copy (Ctrl+C) and paste (Ctrl+V) files and folders in the tree, also from the right-click "
-                + "menu. A cut item fades until you paste it somewhere; dragging also moves files within a folder.");
+                + "menu. A cut item fades until you paste it somewhere; dragging moves too, also between listed folders. "
+                + "Undo and redo cover all the listed folders together. Nothing is ever pasted or moved over a file or "
+                + "folder of the same name. A big move or copy runs in the background; the tree says what it is doing.");
         bullet("Ctrl+Z undoes what you did in the tree (new, rename, delete, moves, pastes, changes to the list); Ctrl+Y "
                 + "redoes it. The history lasts while Juno is open. Deleted items are kept so they can come back, and go "
                 + "to your system trash when Juno closes.");
@@ -111,8 +116,8 @@ public final class AboutTab extends ScrollPane {
 
         section("Archived");
         text("Archiving an agent (⋯ → Archive agent…) takes it off the board and keeps its conversation. The Archived tab "
-                + "lists them: Restore puts one back where it left off; Delete… removes it for good, and its Claude Code "
-                + "transcripts too if you choose.");
+                + "lists them: Restore puts one back where it left off; Delete… removes it for good, with Claude Code's "
+                + "own transcripts of its conversations.");
 
         section("Keys");
         text("A key is a GitHub or GitLab token, stored in your OS keyring (or read from an environment variable), never "
@@ -126,8 +131,11 @@ public final class AboutTab extends ScrollPane {
         section("When things stop");
         bullet("After a crash or when Juno is closed mid-turn, agents show ⏸ Interrupted; /resume continues the same "
                 + "conversation with a recap.");
-        bullet("An agent's Claude Code process is closed after 10 idle minutes; its next message resumes the conversation.");
+        bullet("An agent's Claude Code process is closed after 10 idle minutes (Settings → Claude Code); its next "
+                + "message resumes the conversation.");
         bullet("If Claude Code can't be found or is too old, Settings → Claude Code says so; set its full path there.");
+        bullet("If Claude Code isn't signed in (Settings → Claude Code says), type /login in any pane: a browser page "
+                + "opens; paste the code it shows into that pane. It signs in every agent at once.");
 
         section("Where your data lives");
         text("Everything is under ~/.juno (or JUNO_HOME), and every write is atomic: settings.json (keys as references "

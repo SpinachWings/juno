@@ -28,7 +28,6 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
-import javafx.scene.control.ChoiceDialog;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
@@ -128,6 +127,17 @@ public final class FoldersView {
     private AgentPane lent;
     private boolean showing;
     private boolean updating;
+    /**
+     * Moves, deletes, pastes, undo and redo run here, one at a time, so a big copy (across drives, or into the trash)
+     * never freezes the window. While one runs the tree takes no input, and after a moment says what it is doing.
+     */
+    private final java.util.concurrent.ExecutorService fileWork = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "juno-folders-work");
+        t.setDaemon(true);
+        return t;
+    });
+    private boolean busy;
+    private final Label working = Ui.dim("");
 
     public FoldersView(AppContext ctx, BoardView board) {
         this.ctx = ctx;
@@ -164,11 +174,13 @@ public final class FoldersView {
         Ui.withTip(down, "Move the selected folder down the list");
         Button refresh = Ui.button("⟳", this::refresh);
         Ui.withTip(refresh, "Reload the file tree and any file changed on disk");
-        HBox treeBar = new HBox(6, add, up, down, refresh);
+        HBox treeBar = new HBox(6, add, up, down, refresh, working);
+        treeBar.setAlignment(Pos.CENTER_LEFT);
         tree.setShowRoot(false);
         tree.getStyleClass().add("folders-tree");
         tree.setCellFactory(tv -> new ItemCell());
         tree.setOnKeyPressed(e -> {
+            if (busy) return; // a file operation is still running
             if (e.isShortcutDown() && e.getCode() == KeyCode.Z) {
                 if (e.isShiftDown()) redo(); else undo();
             } else if (e.isShortcutDown() && e.getCode() == KeyCode.Y) redo();
@@ -266,6 +278,12 @@ public final class FoldersView {
     /** Juno is closing: edits are saved, and what was deleted here goes to the system trash. */
     public void close() {
         flush();
+        fileWork.shutdown(); // a move or copy under way finishes first
+        try {
+            fileWork.awaitTermination(5, java.util.concurrent.TimeUnit.MINUTES);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         if (java.nio.file.Files.isDirectory(history.runDir())) history.close(FolderHistory.systemTrash());
     }
 
@@ -313,7 +331,7 @@ public final class FoldersView {
         }
         tree.setRoot(hidden);
         restoreExpanded(hidden, expanded);
-        if (selected != null) select(selected.absolute());
+        if (selected != null) select(selected.tree(), selected.absolute());
         for (FileTab t : fileTabs()) t.checkDisk();
     }
 
@@ -325,7 +343,7 @@ public final class FoldersView {
         if (it == null) return;
         for (TreeItem<Item> c : it.getChildren()) {
             if (!c.isExpanded()) continue;
-            if (c.getValue() != null && !c.getValue().top()) out.add(c.getValue().absolute().toString());
+            if (c.getValue() != null && !c.getValue().top()) out.add(key(c.getValue()));
             collectExpanded(c, out);
         }
     }
@@ -334,15 +352,42 @@ public final class FoldersView {
         for (TreeItem<Item> c : it.getChildren()) {
             Item v = c.getValue();
             if (v == null || !v.folder()) continue;
-            if (v.top() ? c.isExpanded() : expanded.contains(v.absolute().toString())) {
+            if (v.top() ? c.isExpanded() : expanded.contains(key(v))) {
                 c.setExpanded(true);
                 restoreExpanded(c, expanded);
             }
         }
     }
 
+    /**
+     * A row's key for keeping it open across refreshes: its listed folder and path, so that when listed folders
+     * contain each other (dev, and dev/notes listed too) the same folder seen twice keeps its own state in each.
+     */
+    private static String key(Item v) {
+        return v.tree().root() + "|" + v.path();
+    }
+
+    /**
+     * Selects the row for {@code absolute}: under the selected row's listed folder if it is there, else under the
+     * deepest listed folder that holds it.
+     */
     private void select(Path absolute) {
-        TreeItem<Item> it = find(tree.getRoot(), absolute);
+        Item sel = selectedItem();
+        select(sel != null && absolute.startsWith(sel.tree().root()) ? sel.tree() : treeFor(absolute), absolute);
+    }
+
+    /** Selects the row for {@code absolute} under the listed folder {@code in} (if it holds it), else anywhere. */
+    private void select(FolderTree in, Path absolute) {
+        TreeItem<Item> it = null;
+        if (in != null && tree.getRoot() != null) {
+            for (TreeItem<Item> top : tree.getRoot().getChildren()) {
+                Item v = top.getValue();
+                if (v == null || !v.tree().root().equals(in.root())) continue;
+                it = v.absolute().equals(absolute) ? top : find(top, absolute);
+                break;
+            }
+        }
+        if (it == null) it = find(tree.getRoot(), absolute);
         if (it == null) return;
         for (TreeItem<Item> p = it.getParent(); p != null; p = p.getParent()) p.setExpanded(true);
         tree.getSelectionModel().select(it);
@@ -396,12 +441,12 @@ public final class FoldersView {
 
     /** Records a change to the list of folders, made since {@code before}, for undo. */
     private void listChanged(String label, List<String> before) {
-        history.listChanged(label, before, List.copyOf(ctx.settings.folders), list -> {
+        history.listChanged(label, before, List.copyOf(ctx.settings.folders), list -> onFx(() -> {
             flush();
             ctx.settings.folders.clear();
             ctx.settings.folders.addAll(list);
             ctx.save();
-        });
+        }));
     }
 
     private void removeFolder(FolderTree t) {
@@ -433,7 +478,7 @@ public final class FoldersView {
         ctx.settings.folders.add(j, p);
         listChanged("move " + label(t) + (by < 0 ? " up" : " down"), before);
         ctx.save();
-        Platform.runLater(() -> select(t.root()));
+        Platform.runLater(() -> select(t, t.root()));
     }
 
     private int indexOf(String normalPath) {
@@ -497,67 +542,122 @@ public final class FoldersView {
         if (clip.hasFiles()) clip.getFiles().forEach(f -> sources.add(f.toPath()));
         else if (copied != null) sources.add(copied);
         if (sources.isEmpty()) return;
-        String last = null;
         List<FolderHistory.Step> made = new ArrayList<>();
-        try {
-            for (Path p : sources) {
-                last = into.tree().paste(p, into.path());
-                made.add(history.createdStep("paste " + p.getFileName(), into.tree().root().resolve(last)));
+        String[] last = new String[1];
+        String[] problem = new String[1];
+        inBackground("Pasting " + (sources.size() == 1 ? sources.get(0).getFileName() : sources.size() + " items"), () -> {
+            try {
+                for (Path p : sources) {
+                    last[0] = into.tree().paste(p, into.path());
+                    made.add(history.createdStep("paste " + p.getFileName(), into.tree().root().resolve(last[0])));
+                }
+            } catch (FolderTree.FolderException ex) {
+                problem[0] = ex.getMessage(); // what was pasted before it stays, as one undo step
             }
-        } catch (FolderTree.FolderException ex) {
-            Ui.error(window(), "Folders", ex.getMessage());
-        }
-        history.group(made.size() == 1 ? made.get(0).label() : "paste " + made.size() + " items", made);
-        refresh();
-        if (last != null) select(into.tree().root().resolve(last));
+            history.group(made.size() == 1 ? made.get(0).label() : "paste " + made.size() + " items", made);
+            return null;
+        }, x -> {
+            if (problem[0] != null) Ui.error(window(), "Folders", problem[0]);
+            refresh();
+            if (last[0] != null && !made.isEmpty()) select(into.tree(), into.tree().root().resolve(last[0]));
+        }, null);
     }
 
     private void pasteCut(Item into) {
-        Path source = copied;
-        FolderTree from = treeFor(source);
-        flush();
-        try {
-            if (from == into.tree()) {
-                String rel = relative(from, source);
-                Item moving = new Item(from, rel, source.getFileName().toString(), from.isFolder(rel));
-                String to = from.move(rel, into.path());
-                history.moved("move " + source.getFileName(), source, from.root().resolve(to));
-                retarget(moving, to);
-            } else {
-                Path to = into.absolute().resolve(source.getFileName().toString());
-                history.move("move " + source.getFileName(), source, to);
-                applyChanges(List.of(new FolderHistory.Change(source, to)));
-            }
+        moveInto(copied, into, () -> {
             copied = null;
             cutting = false;
-        } catch (FolderTree.FolderException ex) {
-            Ui.error(window(), "Folders", ex.getMessage());
+        });
+    }
+
+    /**
+     * Moves a file or folder into the folder {@code into}, from any listed folder (the trees are only drawn apart): a
+     * rename on the same drive, a copy then delete across drives. Never over something already there. One undo step;
+     * open tabs follow it. {@code done} runs once it has moved.
+     */
+    private void moveInto(Path source, Item into, Runnable done) {
+        if (source == null || into == null) return;
+        Path to = into.absolute().resolve(source.getFileName().toString());
+        if (source.equals(to)) { // already there
+            done.run();
+            return;
         }
-        refresh();
+        if (into.absolute().startsWith(source)) {
+            Ui.error(window(), "Folders", "Can't move " + source.getFileName() + " into itself.");
+            return;
+        }
+        flush();
+        inBackground("Moving " + source.getFileName(), () -> {
+            history.move("move " + source.getFileName(), source, to);
+            return null;
+        }, x -> {
+            applyChanges(List.of(new FolderHistory.Change(source, to)));
+            select(into.tree(), to);
+            done.run();
+        }, null);
     }
 
     // ---------------------------------------------------------------- undo and redo
 
     private void undo() {
-        if (!history.canUndo()) return;
+        if (busy || !history.canUndo()) return;
         flush();
         String what = history.undoLabel();
-        try {
-            applyChanges(history.undo());
-        } catch (FolderTree.FolderException ex) {
-            Ui.error(window(), "Undo", "Couldn't undo " + what + ": " + ex.getMessage());
-        }
+        inBackground("Undoing " + what, history::undo, this::applyChanges, "Couldn't undo " + what);
     }
 
     private void redo() {
-        if (!history.canRedo()) return;
+        if (busy || !history.canRedo()) return;
         flush();
         String what = history.redoLabel();
-        try {
-            applyChanges(history.redo());
-        } catch (FolderTree.FolderException ex) {
-            Ui.error(window(), "Redo", "Couldn't redo " + what + ": " + ex.getMessage());
-        }
+        inBackground("Redoing " + what, history::redo, this::applyChanges, "Couldn't redo " + what);
+    }
+
+    /** Work that may refuse with a {@link FolderTree.FolderException}. */
+    private interface FileWork<T> {
+        T run();
+    }
+
+    /**
+     * Runs {@code work} off the UI thread (one at a time; refused while another runs), then {@code done} with its
+     * result on the UI thread; a refusal shows as an error, after {@code failed} when given. The tree takes no input meanwhile, and after a
+     * quarter of a second shows {@code what}.
+     */
+    private <T> void inBackground(String what, FileWork<T> work, java.util.function.Consumer<T> done, String failed) {
+        if (busy) return;
+        busy = true;
+        treeBox.setMouseTransparent(true);
+        javafx.animation.PauseTransition later = new javafx.animation.PauseTransition(javafx.util.Duration.millis(250));
+        later.setOnFinished(e -> { if (busy) working.setText(what + "…"); });
+        later.play();
+        fileWork.execute(() -> {
+            T result = null;
+            String error = null;
+            try {
+                result = work.run();
+            } catch (RuntimeException ex) { // a refusal, or a disk error
+                error = ex.getMessage() == null ? ex.toString() : ex.getMessage();
+            }
+            T r = result;
+            String err = error;
+            Platform.runLater(() -> {
+                busy = false;
+                later.stop();
+                working.setText("");
+                treeBox.setMouseTransparent(false);
+                if (err == null) {
+                    done.accept(r);
+                } else {
+                    Ui.error(window(), "Folders", failed == null ? err : failed + ": " + err);
+                    refresh();
+                }
+            });
+        });
+    }
+
+    private static void onFx(Runnable r) {
+        if (Platform.isFxApplicationThread()) r.run();
+        else Platform.runLater(r);
     }
 
     /** Open tabs follow what moved and close for what went; the tree shows the last place touched. */
@@ -566,14 +666,7 @@ public final class FoldersView {
         updating = true;
         for (FolderHistory.Change c : changes) {
             if (c.from() == null) { last = c.to(); continue; }
-            for (FileTab t : fileTabs()) {
-                Path abs = t.tree().root().resolve(t.path()).normalize();
-                if (!abs.startsWith(c.from())) continue;
-                Path now = c.to() == null ? null : c.to().resolve(c.from().relativize(abs).toString());
-                FolderTree nt = now == null ? null : treeFor(now);
-                if (nt != null && nt.root().equals(t.tree().root())) t.retarget(relative(nt, now));
-                else tabs.getTabs().remove(t);
-            }
+            followTabs(c.from(), c.to());
             if (c.to() != null) last = c.to();
         }
         updating = false;
@@ -740,7 +833,7 @@ public final class FoldersView {
                     : parent.tree().createFile(parent.path(), name.get());
             history.created((folder ? "new folder " : "new file ") + name.get(), parent.tree().root().resolve(path));
             refresh();
-            select(parent.tree().root().resolve(path));
+            select(parent.tree(), parent.tree().root().resolve(path));
             if (!folder) openFile(new Item(parent.tree(), path, name.get(), false));
         } catch (FolderTree.FolderException e) {
             Ui.error(window(), "Folders", e.getMessage());
@@ -761,17 +854,6 @@ public final class FoldersView {
         }
     }
 
-    private void move(Item e, String toFolder) {
-        flush();
-        try {
-            String to = e.tree().move(e.path(), toFolder);
-            history.moved("move " + e.name(), e.absolute(), e.tree().root().resolve(to));
-            retarget(e, to);
-        } catch (FolderTree.FolderException ex) {
-            Ui.error(window(), "Folders", ex.getMessage());
-        }
-    }
-
     private void delete(Item e) {
         if (e == null || e.top()) return;
         String what = e.folder()
@@ -780,31 +862,40 @@ public final class FoldersView {
         if (!Ui.confirm(window(), "Delete", "Delete " + what + "? Ctrl+Z brings it back while Juno is open; after that "
                 + "it is in your system trash.", "Delete")) return;
         flush();
-        try {
+        inBackground("Deleting " + e.name(), () -> {
             history.delete("delete " + e.name(), e.absolute());
-        } catch (FolderTree.FolderException ex) {
-            Ui.error(window(), "Folders", ex.getMessage());
-            return;
-        }
-        updating = true;
-        for (FileTab t : fileTabs()) {
-            if (t.tree() == e.tree() && (t.path().equals(e.path()) || t.path().startsWith(e.path() + "/"))) tabs.getTabs().remove(t);
-        }
-        updating = false;
-        saveState();
-        refresh();
+            return null;
+        }, x -> {
+            updating = true;
+            followTabs(e.absolute(), null);
+            updating = false;
+            saveState();
+            refresh();
+        }, null);
     }
 
     /** Open tabs follow a file that was renamed or moved (or a folder that held them). */
     private void retarget(Item e, String to) {
-        for (FileTab t : fileTabs()) {
-            if (t.tree() != e.tree()) continue;
-            if (t.path().equals(e.path())) t.retarget(to);
-            else if (t.path().startsWith(e.path() + "/")) t.retarget(to + t.path().substring(e.path().length()));
-        }
+        Path now = e.tree().root().resolve(to);
+        followTabs(e.absolute(), now);
         saveState();
         refresh();
-        select(e.tree().root().resolve(to));
+        select(e.tree(), now);
+    }
+
+    /**
+     * Open tabs of {@code from} (a file, or anything in a folder) follow it to {@code to}, or close when it went
+     * (null) or left their listed folder. By path on disk, so a tab opened under either of two listed folders that
+     * hold the same file follows it.
+     */
+    private void followTabs(Path from, Path to) {
+        for (FileTab t : fileTabs()) {
+            Path abs = t.absolute().normalize();
+            if (!abs.startsWith(from)) continue;
+            Path now = to == null ? null : to.resolve(from.relativize(abs).toString());
+            if (now != null && now.startsWith(t.tree().root())) t.retarget(relative(t.tree(), now));
+            else tabs.getTabs().remove(t);
+        }
     }
 
     private Optional<String> ask(String title, String header, String initial) {
@@ -932,10 +1023,11 @@ public final class FoldersView {
                 up.setVisible(top);
                 down.setVisible(top);
                 remove.setVisible(top);
-                undoItem.setText(history.canUndo() ? "Undo " + history.undoLabel() + "   (Ctrl+Z)" : "Undo");
-                undoItem.setDisable(!history.canUndo());
-                redoItem.setText(history.canRedo() ? "Redo " + history.redoLabel() + "   (Ctrl+Y)" : "Redo");
-                redoItem.setDisable(!history.canRedo());
+                boolean u = !busy && history.canUndo(), r = !busy && history.canRedo();
+                undoItem.setText(u ? "Undo " + history.undoLabel() + "   (Ctrl+Z)" : "Undo");
+                undoItem.setDisable(!u);
+                redoItem.setText(r ? "Redo " + history.redoLabel() + "   (Ctrl+Y)" : "Redo");
+                redoItem.setDisable(!r);
             });
             setContextMenu(menu);
 
@@ -944,7 +1036,7 @@ public final class FoldersView {
                 if (v == null) return;
                 var db = startDragAndDrop(TransferMode.MOVE);
                 ClipboardContent cc = new ClipboardContent();
-                cc.putString((v.top() ? DRAG_FOLDER : DRAG_FILE) + v.absolute());
+                cc.putString(v.top() ? DRAG_FOLDER + v.absolute() : DRAG_FILE + v.absolute());
                 db.setContent(cc);
                 e.consume();
             });
@@ -956,7 +1048,8 @@ public final class FoldersView {
                 boolean ok = false;
                 if (file != null && target.folder()) {
                     Path from = Path.of(file);
-                    ok = !target.absolute().startsWith(from) && treeFor(from) == target.tree();
+                    // Anywhere but into itself or where it already is; between listed folders too.
+                    ok = !target.absolute().startsWith(from) && !from.getParent().equals(target.absolute());
                 } else if (folder != null && target.top()) {
                     ok = !target.absolute().toString().equals(folder);
                 }
@@ -973,11 +1066,7 @@ public final class FoldersView {
                 e.setDropCompleted(true);
                 e.consume();
                 if (file != null && target.folder()) {
-                    FolderTree t = treeFor(Path.of(file));
-                    if (t != target.tree()) return;
-                    String rel = relative(t, Path.of(file));
-                    Item moved = new Item(t, rel, rel.substring(rel.lastIndexOf('/') + 1), t.isFolder(rel));
-                    Platform.runLater(() -> move(moved, target.path()));
+                    Platform.runLater(() -> moveInto(Path.of(file), target, () -> { }));
                 } else if (folder != null && target.top()) {
                     Platform.runLater(() -> moveRootBefore(folder, target.absolute().toString()));
                 }

@@ -2,7 +2,7 @@ package juno.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
-/** A GitHub or GitLab key (design §5.1). The token itself is never here, only a reference to it. */
+/** A GitHub or GitLab key (design §5.3). The token itself is never here, only a reference to it. */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class Key {
     public enum Kind {
@@ -21,7 +21,7 @@ public class Key {
     public String host = Kind.GITHUB.defaultHost;
     /** {@code keyring:juno/key/<id>} or {@code env:VARIABLE}. Never the token. */
     public String token = "";
-    /** GitLab only: the git token, a second reference like {@code token} (design §5.1). */
+    /** GitLab only: the git token, a second reference like {@code token} (design §5.3). */
     public String gitToken = "";
     public String gitName = "";
     public String gitEmail = "";

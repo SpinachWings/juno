@@ -17,7 +17,7 @@ public final class Prompts {
 
     private Prompts() {}
 
-    /** The raw text of a prompt file, e.g. {@code profiles/coder.md}. */
+    /** The raw text of a prompt file, e.g. {@code commands/checkforcomments.md}. */
     public static String load(String path) {
         try (InputStream in = Prompts.class.getResourceAsStream(BASE + path)) {
             if (in == null) throw new IllegalArgumentException("No built-in prompt: " + path);

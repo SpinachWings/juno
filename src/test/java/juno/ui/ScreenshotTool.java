@@ -61,7 +61,6 @@ public final class ScreenshotTool {
         bot.kind = Key.Kind.GITLAB; bot.token = "env:GITLAB_BOT_TOKEN"; bot.gitName = "Review Bot"; bot.gitEmail = "bot@example.com";
         ctx.settings.keys.add(k);
         ctx.settings.keys.add(bot);
-        ctx.settings.welcomed = true;
         ctx.save();
 
         ctx.runtime.start();
@@ -97,6 +96,41 @@ public final class ScreenshotTool {
         run(() -> toggle(window[0], "Board").fire());
         Thread.sleep(800);
         shot("board-after-restore", Stage.getWindows().get(0));
+
+        // Typing /res shows /resume above the input; one Enter sends it (not just fills it in).
+        javafx.scene.control.TextArea[] bobInput = new javafx.scene.control.TextArea[1];
+        run(() -> {
+            for (javafx.scene.Node n : window[0].root().lookupAll(".pane-input"))
+                if (n instanceof javafx.scene.control.TextArea t && t.getPromptText().startsWith("Message bob")) bobInput[0] = t;
+            bobInput[0].requestFocus();
+            bobInput[0].setText("/res");
+            bobInput[0].positionCaret(4);
+        });
+        Thread.sleep(400);
+        boolean[] suggested = new boolean[1];
+        run(() -> suggested[0] = javafx.stage.Window.getWindows().stream().anyMatch(w -> w instanceof javafx.stage.Popup && w.isShowing()));
+        run(() -> bobInput[0].fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                javafx.scene.input.KeyCode.ENTER, false, false, false, false)));
+        Thread.sleep(400);
+        String[] left = new String[1];
+        run(() -> left[0] = bobInput[0].getText());
+        System.out.println("/res suggested /resume: " + suggested[0] + "; one Enter sent it: " + left[0].isEmpty() + " (input now: \"" + left[0] + "\")");
+        // A command that still needs a name is only filled in: /ass + Enter in Juno's pane leaves "/assign ".
+        javafx.scene.control.TextArea[] junoInput = new javafx.scene.control.TextArea[1];
+        run(() -> {
+            for (javafx.scene.Node n : window[0].root().lookupAll(".pane-input"))
+                if (n instanceof javafx.scene.control.TextArea t && t.getPromptText().startsWith("Message Juno")) junoInput[0] = t;
+            junoInput[0].requestFocus();
+            junoInput[0].setText("/ass");
+            junoInput[0].positionCaret(4);
+        });
+        Thread.sleep(400);
+        run(() -> junoInput[0].fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                javafx.scene.input.KeyCode.ENTER, false, false, false, false)));
+        Thread.sleep(400);
+        run(() -> left[0] = junoInput[0].getText());
+        System.out.println("/ass + Enter filled in, not sent: " + left[0].equals("/assign ") + " (input now: \"" + left[0] + "\")");
+        run(() -> junoInput[0].clear());
 
         Agent bob = ctx.runtime.byName("bob").orElseThrow();
         Platform.runLater(() -> AgentEditor.create(ctx, null, List.of()));

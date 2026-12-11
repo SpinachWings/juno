@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-/** The host shorthands and the thin proxy (design §6.3), the PRs tab's entries (§7.11) and the key Test (§5.1). */
+/** The host shorthands and the thin proxy (design §6), the PRs tab's entries (§9) and the key Test (§5.3). */
 class HostLogicTest {
     private static JsonNode json(String s) throws IOException {
         return Json.MAPPER.readTree(s);

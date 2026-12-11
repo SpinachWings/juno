@@ -11,7 +11,8 @@ plain Claude Code — it works, asks for permission and answers exactly as Claud
 2. **Juno, the orchestrator:** an agent that hands others tasks, collects their reports, links and unlinks them, and
    answers questions about the board.
 3. **Two PR commands:** `/checkforcomments` and `/checkformergeconflicts`.
-4. **Folders:** a file browser and editor beside the agents, and a **PRs** tab listing the PRs/MRs agents opened.
+4. **Folders:** a file browser and editor beside the agents (with undo), a **PRs** tab listing the PRs/MRs agents
+   opened, and an **Archived** tab for agents taken off the board.
 
 There are no profiles and no projects. Configuration is minimal: where Claude Code is, GitHub/GitLab keys, and skill
 packs. Everything a user needs to know is on one About page.
@@ -33,7 +34,7 @@ packs. Everything a user needs to know is on one About page.
 An agent has a **name**, **colour**, **folders** (the first is its working folder, the rest are added directories, as
 in Claude Code; none: a private empty folder under `~/.juno`), **model** and **effort** (blank = Claude Code's
 default), and optionally a **GitHub key** and a **GitLab key** (§5.3). Juno is an agent too, with the id `juno`: always
-there, can't be hidden, renamed or deleted; only her colour, model and effort can be changed.
+there, can't be hidden, renamed or archived; only her colour, model and effort can be changed.
 
 | Status | Meaning |
 | --- | --- |
@@ -41,7 +42,7 @@ there, can't be hidden, renamed or deleted; only her colour, model and effort ca
 | **Working** | In the middle of a turn. |
 | **Done** | Finished its turn; becomes Idle once you've looked at its pane. |
 | **🔐 Needs you** | Waiting for your answer to a permission request. |
-| **⚠ Failed** | Couldn't start (Claude Code missing or too old, an unknown flag, not logged in), or the turn ended with an error. `/resume` tries again. |
+| **⚠ Failed** | Couldn't start (Claude Code missing or too old, an unknown flag, not logged in), or the turn ended with an error. `/resume` tries again. A lost login (expired OAuth session) also says `/login` signs it in from the pane, naming the config folder agents use (`CLAUDE_CONFIG_DIR` as Juno was started with, else `~/.claude`). |
 | **⏸ Interrupted** | You stopped it, or Juno closed or crashed mid-turn. `/resume` continues with a recap. |
 
 A turn ends when Claude Code says so (its `result` line); background work doesn't hold it open, and output that comes
@@ -53,8 +54,12 @@ since you last looked; clicking into or scrolling the pane clears it.
 ### 4.1 Links
 - Juno and every agent can always message each other. Two other agents can message each other only while a **link**
   between them is open. Links are two-way, saved (`comms.json`), survive restarts, and go with either agent.
-- Opened/closed with `/cantalkto <name>` / `/stoptalkingto <name>` in an agent's pane, or by Juno (`set_link`) when you
-  ask her. Every change shows in both panes and Juno's, and both agents are told with their next message.
+- Opened/closed with `/cantalkto <name> [message]` / `/stoptalkingto <name>` in an agent's pane, or by Juno
+  (`set_link`) when you ask her. Every change shows in both panes and Juno's. Each agent is told at once if it is
+  working (into its running turn); an idle one is told with its next message, never woken just for this. So that a
+  link leads somewhere: a message after the name in `/cantalkto` is sent to that pane's agent with the news (e.g.
+  `/cantalkto jim compare your API notes`), and Juno's prompt has her follow `set_link` with a message saying what the
+  two should do.
 
 ### 4.2 Tasks and reports
 - **Tasks:** Juno's `assign_task` (or `/assign <name> <task>` in her pane, which spends none of her tokens) puts a
@@ -65,8 +70,8 @@ since you last looked; clicking into or scrolling the pane clears it.
 - Juno's system prompt keeps her to routing: tasks, reports, links, the state of the board.
 
 ### 4.3 Loop guard
-Each agent-to-agent message carries a hop count; a chain stops after **10** hops (fixed) without a message from you,
-and both agents and you are told why. A message from you to either agent resets it.
+Each agent-to-agent message carries a hop count; a chain stops after **10** hops (the default; Settings → Claude
+Code, 1–100) without a message from you, and both agents and you are told why. A message from you to either agent resets it.
 
 ### 4.4 Juno's MCP server
 A local MCP server (HTTP on `127.0.0.1`, random token per process) every agent is connected to. It enforces the rules
@@ -88,10 +93,14 @@ One window, four pages.
 ### 5.1 About
 Everything a user needs to know: what Juno is, the board, talking to agents, statuses, Juno, the command list (read from
 the command registry), Folders, PRs, keys and their token permissions, what happens when things stop, where data lives.
-Opened by itself on the first start.
+The Settings button always opens on this page; Juno behaves the same on its first start as on any other.
 
 ### 5.2 Claude Code
-The path to `claude` (blank = on PATH), checked against the minimum version on save (§10).
+The path to `claude` (blank = on PATH), checked against the minimum version on save (§10), then whether it is signed
+in (`claude auth status --json`: "Signed in as …", or "Not signed in" pointing to `/login`, §8). Below it, **Limits**: the
+hop limit (§4.3, default 10) and the idle timeout (§7.6, default 10 minutes), saved with their own button and applied at
+once. v2's other system settings (assign approval, telling Juno about direct tasks, the fresh-start threshold, report
+length, agents working at once) are not in v3.
 
 ### 5.3 Keys
 - Any number of GitHub and GitLab keys: **label**, **kind**, **host**, **token**, optional **git identity**. Tokens go
@@ -132,8 +141,9 @@ check the repository has a remote, then find the branch's PR/MR with the host's 
   time: the comment, the code, whether it agrees, its proposal; you choose fix / fix differently / reply only / skip.
   Then the changes, tests, commit and push; replies are shown and posted only after you approve. Never resolves threads.
 - **`/checkformergeconflicts`:** asks the host whether the PR/MR has conflicts; asks which branch to merge against,
-  suggesting the PR/MR's base; refuses over uncommitted changes; merges that branch locally (`--no-commit --no-ff`); one conflicted file at a time with your decision (as proposed / differently /
-  mine / theirs / abort); then tests, merge commit and an ordinary push.
+  suggesting the PR/MR's base; refuses over uncommitted changes; merges that branch locally (`--no-commit --no-ff`);
+  one conflicted file at a time with your decision (as proposed / differently / mine / theirs / abort); then tests,
+  merge commit and an ordinary push.
 
 ## 7. Board
 
@@ -147,14 +157,15 @@ check the repository has a remote, then find the branch's PR/MR with the host's 
 
 ### 7.2 Top bar, toolbar, inbox
 - **Pane top bar:** status, unread dot, name, first folder (+ how many more) and branch, model · effort; resume, stop,
-  ⇥, ⤓, maximise, hide, ⋯ (the agent editor). The agent's colour outlines the pane.
-- **Toolbar:** icon and title, + New agent, Board, **Agents** (the agent list; shown on the board only, its space kept
-  so nothing moves), Folders, PRs, **Archived**, **Inbox**,
+  ⇥, ⤓, maximise, hide, ⋯ (the agent editor). Each button has a tooltip (resume and stop too while disabled, saying
+  when they apply). The agent's colour outlines the pane.
+- **Toolbar:** icon and title, + New agent, **Agents** (the agent list; shown on the board only, its space kept
+  so nothing moves), Board, Folders, PRs, **Archived**, **Inbox**,
   the **usage meter** (your plan's limits from Claude Code's rate-limit events), Settings.
 - **Inbox:** permission requests (Allow once / Deny), failures and interruptions (Resume), each with Go to pane. Items
   vanish when answered anywhere.
-- **Agent list:** colour, unread dot, name, status, context %, a show/hide box, search, a filter (All, Unread, Idle,
-  Working, Needs you, Done).
+- **Agent list:** colour, unread dot, name, status, context %, a show/hide box, ⋯ (the agent editor, as on its pane,
+  so a hidden agent can be changed or archived too), search, a filter (All, Unread, Idle, Working, Needs you, Done).
 
 ### 7.3 Output
 Rendered as Claude Code's terminal shows it: `>` for what was sent (your messages bright; tasks, messages and notices
@@ -172,9 +183,10 @@ Code would ask. The request shows as a card in the pane and in the inbox: **Allo
 in its editor with Remove, and passed as allowed tools at its next start), or **Deny**. Juno's own tools never ask.
 
 ### 7.5 Agent editor
-A dialog for creating and editing: name, colour (swatches), folders (Add folder…, Remove, Make working folder), model
-(editable list: default, opus, sonnet, haiku, fable, or any id), effort, GitHub key, GitLab key (Manage keys… opens
-Settings; the lists update when keys are saved), and for an existing agent its always-allowed rules and Archive. Changes
+A dialog for creating and editing: name, colour (a colour picker, as in v2: any colour, with v2's palette, Juno's
+magenta included, as its custom colours; new agents get the next palette colour in turn), folders (Add folder…, Remove,
+Make working folder), model (editable list: default, opus, sonnet, haiku, fable, or any id), effort, GitHub key, GitLab
+key (Manage keys… opens Settings → Keys; the lists update when keys are saved), and for an existing agent its always-allowed rules and Archive. Changes
 apply from the next message (the process restarts; never mid-turn). Juno's editor has colour, model, effort and rules.
 
 ### 7.6 Conversations and data
@@ -184,9 +196,11 @@ apply from the next message (the process restarts; never mid-turn). Juno's edito
   left), and its state, journals and logs move to `~/.juno/archive/<id>`, still trimmed by the same limits. Its name
   stays taken. The **Archived** tab (toolbar) lists archived agents, newest first, with their folders and last reply:
   **Restore** puts one back on the board with its conversation (the next message resumes it; one archived mid-turn
-  comes back Interrupted); **Delete…** removes it for good after a confirmation, and optionally its Claude Code
-  transcripts too. Its folders are never touched.
-- An idle agent's process closes after 10 minutes (fixed); its next message resumes it.
+  comes back Interrupted); **Delete…** removes it for good after one confirmation, always with Claude Code's
+  own transcripts of all its conversations (Juno keeps every session id the agent had, across `/new` and resumes), so
+  nothing of it is left behind in Claude Code's config folder. Its folders are never touched.
+- An idle agent's process closes after 10 minutes (the default; Settings → Claude Code, 1 minute to a day); its next
+  message resumes it.
 
 ## 8. Commands
 Juno's own commands; **everything else** — plain text and any other `/command` (Claude Code's custom commands and
@@ -194,27 +208,47 @@ skills) — goes to the agent. Typing while an agent works adds the message to i
 
 | Command | Where | What |
 | --- | --- | --- |
-| `/cantalkto <name>` / `/stoptalkingto <name>` | agents | §4.1 |
+| `/cantalkto <name> [message]` / `/stoptalkingto <name>` | agents | §4.1 |
 | `/checkforcomments` / `/checkformergeconflicts` | agents | §6.1 |
 | `/stop` | any | Interrupt the current turn; the conversation is kept. |
 | `/resume` | any | Continue an interrupted or failed agent with a recap. |
+| `/login` / `/logout` | any | Sign Claude Code in or out, for every agent (they share its config folder). |
 | `/new` | any | New conversation (Claude Code's `/clear`). |
 | `/compact` | any | Claude Code's `/compact`. |
 | `/help` | any | The commands available there. |
 | `/assign <name> <task>` | Juno | §4.2, without Juno's tokens. |
 | `/report <name>` / `/report all` | Juno | §4.2. |
 
-Autocomplete: `/` lists the commands available, then agent names after the ones that take one.
+**`/login`:** Claude Code's own `/login` needs its interactive screen, which agents driven over `-p` don't have, so
+Juno runs `claude auth login` (same executable and environment as the agents, so the same config folder). Its output
+shows in the pane it was typed in; it opens the browser and prints the link. While it runs, what is typed in that pane
+is the code the browser page shows, sent to its input and never shown, kept in a journal or sent to the agent; `/stop`
+cancels it. One login at a time. On success the pane says who is signed in; `/resume` carries on with an agent that
+failed for want of it. `/logout` runs `claude auth logout`. Same meaning as in Claude Code, so it isn't confusing.
+
+Autocomplete: `/` lists the commands available, then agent names after the ones that take one. ↑ / ↓ choose; Enter
+on something complete (`/resume`, `/report all`, `/cantalkto jim`) sends it at once, Enter on one that still needs
+more (`/assign` → a name) fills it in; Tab only fills in; Esc closes the list. (While the list shows, JavaFX hands
+these keys to the list's popup rather than the input, so the list answers them too.)
 
 ## 9. Folders and PRs
 - **Folders** (toolbar toggle): any folders you add (notes, a project, your dev directory), listed in order in
   `settings.json`. Each is a collapsible tree; a line separates them. Re-order with ↑ / ↓, the right-click menu or by
   dragging one onto another; "Remove from the list" deletes nothing. Trees list a folder when it's opened; dot-entries
   are hidden; only UTF-8 text files up to 2 MB open.
-- Files and folders: new, rename, delete, **cut, copy and paste** (Ctrl+X / Ctrl+C / Ctrl+V or the menu; a copy that
-  clashes gets " copy"; files copied elsewhere on the system clipboard paste too). A cut item shows faded until pasted;
-  pasting moves it (copied then deleted when it goes to another listed folder). Drag and drop moves within a folder.
-  A listed folder itself can't be cut, copied or deleted.
+- Files and folders: new, rename, delete, **cut, copy and paste** (Ctrl+X / Ctrl+C / Ctrl+V or the menu; files
+  copied elsewhere on the system clipboard paste too). A cut item shows faded until pasted; pasting moves it. Drag and
+  drop moves too. All of these work across listed folders: the trees are only drawn apart, and moves, copies and the
+  undo history span all of them (a move to another drive is a copy then delete). A paste or move onto a name already
+  there is refused, copy and cut alike (never renamed, never overwritten). A listed folder itself can't be cut, copied
+  or deleted.
+- Moves, deletes, pastes, undo and redo run off the UI thread, one at a time, so a big copy (across drives, or into
+  the trash) never freezes the window: meanwhile the tree takes no input and, after a quarter of a second, says what
+  it is doing ("Moving notes…"). Closing Juno waits for one under way.
+- **Listed folders inside one another** (dev listed, and dev/notes listed too): each tree keeps its own selection and
+  open folders, so refreshing or acting in one never jumps to the same folder seen in the other. Open tabs follow a
+  file by its place on disk, whichever tree opened it. Moving or deleting a listed folder from inside another doesn't
+  update the list: it shows as missing until removed or re-added.
 - **Undo / redo** (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z; also in the right-click menu, which names the step): new, rename,
   delete, cut and paste, copy and paste (several pasted files are one step), drag and drop, and changes to the list
   (add, remove, reorder, worktree switch). Text inside an open file has the editor's own undo. The history lasts while
@@ -258,13 +292,15 @@ juno
 ├── model      agents, keys, settings, board layout, PR entries (plain data, JSON)
 ├── store      ~/.juno persistence; folder trees, Folders undo and trash, symbol search
 ├── provider   Provider interface + AgentEvent types
-│   └── claude ClaudeCodeProvider: command line, stream-json parser, version check
-├── runtime    AgentRuntime, AgentProcess, Journal, Orchestration (links, tasks, reports), commands, host access
+│   └── claude ClaudeCodeProvider: command line, stream-json parser, version check, auth commands
+├── runtime    AgentRuntime, AgentProcess, Journal, Orchestration (links, tasks, reports), commands, host access,
+│              Claude Code sign-in (/login)
 ├── comms      JunoMcpServer, links, loop guard, permission rules, host MCP client and REST checks
 ├── git        git helpers: credential helper environment, worktrees, line changes
 ├── prompts    built-in prompt templates (§11)
 ├── skills     skill library and bundled packs
-└── ui         board, panes and output, agent editor, inbox, agent list, settings pages, Folders view, PRs tab
+└── ui         board, panes and output, agent editor, inbox, agent list, settings pages, Folders view, PRs and
+               Archived tabs
 ```
 
 ## 11. Built-in prompts
@@ -276,7 +312,8 @@ notices, the loop guard), `resume-recap.md`.
 
 ## 12. Non-negotiables
 - GitHub/GitLab tokens only through the agent's own key: temporary `mcp.json` (deleted when the process ends); tokens
-  never in prompts or logs.
+  never in prompts or logs. Likewise the code pasted during `/login`: straight to Claude Code's input, never shown,
+  journaled or sent to an agent.
 - Session id, status, links and an event journal are saved as they happen; after a crash an agent shows ⏸ and `/resume`
   continues the same conversation.
 - Working/idle follows the agent's output events, not message counts.
@@ -288,22 +325,25 @@ notices, the loop guard), `resume-recap.md`.
 
 **Verified for v3:** unit tests for the runtime with a stand-in CLI (turns end Done, a message typed mid-turn goes into
 the running turn, permissions with always-allow rules, interruption and resume, editing restarts the process, links,
-the loop guard, tasks and reports to Juno, `/assign`, `/report`); the real window for the board, the output, the agent
-editor, the settings pages and the Folders view (several folders, separators, reorder, collapse, text size, git margin,
-the worktree switcher, Ctrl+click, copy and paste, an agent beside the files, change-on-disk conflicts).
-
-Folders undo/redo in the real window (cut and paste undone and redone); on Windows, a held file went to the Recycle
-Bin on closing with its own folder as the restore location.
-
-**Not yet verified:** the system trash on macOS and Linux (unit-tested with a stand-in). The new PR-command steps (remote check, `gh` / `glab`, asking for the link or the branch) haven't run against a
-real host.
+the loop guard and its limit from Settings, link notices reaching a working agent at once, `/cantalkto` with a
+message, `/login` with a stand-in login (the pasted code goes to it and nowhere else, a wrong code, `/stop`,
+`/logout`), tasks and reports to Juno, `/assign` (also with names that have spaces), `/report`, archive and restore, and
+deleting from the archive removing the transcripts of every conversation); Folders undo/redo and the trash (unit tests, and on Windows a held file went to the Recycle Bin on closing
+with its own folder as the restore location); the real window for the board, the output, the agent editor, the
+settings pages, the Archived tab (archive, restore) and the Folders view (several folders, separators, reorder,
+collapse, text size, git margin, the worktree switcher, Ctrl+click, cut, copy and paste, undo and redo, an agent
+beside the files, change-on-disk conflicts, and a listed folder inside another: refresh keeps its own selection, and
+a cut and paste inside the outer one keeps a tab opened from the inner one).
 
 **Still to verify:**
 - v3 agents against the real Claude Code (the scratch config's login had expired at the time of writing).
+- `/login` signing in for real (the browser page, its code pasted in a pane). Checked so far: what `claude auth login`
+  prints and that it waits for a code, and `claude auth status --json` on a config folder that isn't signed in.
+- The PR commands' new steps (remote check, `gh` / `glab`, asking for the link or the branch) against a real host.
 - Everything on GitLab (tool names from its documentation); the `<name>.ghe.com` MCP URL.
 - GitHub with real data: a PR that really has merge conflicts, reading issues, a private repository.
 - A coder driving a web app through Claude in Chrome end to end; whether agents close their browser tabs.
-- The taskbar/dock icon on macOS and Linux.
+- The system trash, and the taskbar/dock icon, on macOS and Linux.
 - Real mouse drags (pane swap, tree moves, dividers); the underlying moves are tested.
 - Whether the occasionally blurry pane input of v2 is gone with the split-pane board (v2 placed panes at fractional
   positions; JavaFX split panes snap them).

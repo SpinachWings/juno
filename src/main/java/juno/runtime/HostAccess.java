@@ -29,7 +29,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * An agent's way to GitHub and GitLab with its keys (design §5.1.1, §6.3): the host MCP proxy that holds the key's
+ * An agent's way to GitHub and GitLab with its keys (design §5.3, §6): the host MCP proxy that holds the key's
  * token, and git credentials on request. Tokens are read here, are
  * held only for the running process, and are never logged, shown or sent to the agent except through git's own helper.
  */
@@ -177,7 +177,7 @@ public final class HostAccess {
         return apis.apply(k);
     }
 
-    // ---------------------------------------------------------------- the proxy (design §6.3)
+    // ---------------------------------------------------------------- the proxy (design §6)
 
     private Upstream upstream(LiveAgent l, String server) {
         Key.Kind kind = server.equals(GITLAB) ? Key.Kind.GITLAB : Key.Kind.GITHUB;
@@ -191,7 +191,7 @@ public final class HostAccess {
             if (token == null || url == null) return null;
             u = new Upstream(k);
             u.clients.add(new McpClient(url, token));
-            // The default toolset plus actions (design §6.3); not for an override, which may be anything.
+            // The default toolset plus actions (design §6); not for an override, which may be anything.
             if (kind == Key.Kind.GITHUB && url.endsWith("/mcp/") && k.mcpUrlOverride.isBlank()) {
                 u.clients.add(new McpClient(url + "x/actions", token));
             }
@@ -279,7 +279,7 @@ public final class HostAccess {
         return r;
     }
 
-    /** Checks a key for the Settings tab, off the UI thread: the MCP server(s), then REST (design §5.1). */
+    /** Checks a key for the Settings tab, off the UI thread: the MCP server(s), then REST (design §5.3). */
     public List<HostApi.TestLine> test(Key k, String repo) {
         List<HostApi.TestLine> out = new ArrayList<>();
         String token = tokens.resolve(k.token).orElse(null);

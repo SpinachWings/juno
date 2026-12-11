@@ -11,7 +11,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
-/** What Juno itself asks a host, over REST: the key's Test button (design §5.1). Agents never come through here. */
+/** What Juno itself asks a host, over REST: the key's Test button (design §5.3). Agents never come through here. */
 public interface HostApi {
     /** The host refused or failed. {@code status} is the HTTP status, 0 if there was no answer. */
     final class HostException extends IOException {
@@ -33,7 +33,7 @@ public interface HostApi {
     /** A line of the key's Test result. {@code ok} null: couldn't tell, or nothing to check. */
     record TestLine(String what, Boolean ok, String detail) {}
 
-    /** Checks the key's REST access; {@code repo} blank tests only who the token is (design §5.1). */
+    /** Checks the key's REST access; {@code repo} blank tests only who the token is (design §5.3). */
     List<TestLine> test(String repo);
 
     /** A small JSON-over-HTTP client with the token in its header. The token never reaches an exception. */

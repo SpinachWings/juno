@@ -6,11 +6,13 @@ import juno.runtime.AgentRuntime;
 import juno.runtime.LiveAgent;
 import juno.runtime.Meters;
 import juno.ui.Ui;
+import juno.ui.pane.AgentEditor;
 import java.util.List;
 import java.util.Locale;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -22,7 +24,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 /**
- * The side list of all agents (design §7.6): colour, unread dot, name, status, context %, a
+ * The side list of all agents (design §7.2): colour, unread dot, name, status, context %, a
  * show/hide checkbox, a text search and a status filter (including "unread"). Hidden agents keep running and show here
  * when they need you; showing one puts it back where it was. Juno can't be hidden.
  */
@@ -152,12 +154,15 @@ public final class FilterList {
         line2.setAlignment(Pos.CENTER_LEFT);
         VBox text = new VBox(0, line1, line2);
         HBox.setHgrow(text, Priority.ALWAYS);
-        HBox row = new HBox(8, shown, swatch(a.colour), text);
+        Button more = Ui.button("⋯", () -> AgentEditor.edit(ctx, root.getScene() == null ? null : root.getScene().getWindow(),
+                a, () -> board.archived(a)));
+        Ui.withTip(more, juno.ui.pane.AgentPane.editTip(a));
+        HBox row = new HBox(8, shown, swatch(a.colour), text, more);
         row.setAlignment(Pos.CENTER_LEFT);
         row.getStyleClass().add("agent-row");
         if (!board.isShown(a.id)) row.getStyleClass().add("agent-row-hidden");
         row.setOnMouseClicked(e -> {
-            if (e.getTarget() instanceof CheckBox || shown.isHover()) return;
+            if (e.getTarget() instanceof CheckBox || shown.isHover() || more.isHover()) return;
             board.showAgent(a);
         });
         return row;

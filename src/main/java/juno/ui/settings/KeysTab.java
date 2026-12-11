@@ -15,7 +15,7 @@ import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 
-/** Settings → Keys (design §5.1). Tokens go to the OS vault; settings.json holds only a reference. */
+/** Settings → Keys (design §5.3). Tokens go to the OS vault; settings.json holds only a reference. */
 public final class KeysTab extends BorderPane {
     private final AppContext ctx;
     private final ListView<Key> list = new ListView<>();
@@ -192,7 +192,7 @@ public final class KeysTab extends BorderPane {
         gitEnvName.setDisable(!env);
     }
 
-    /** Runs against the saved key, off the UI thread: names what's missing, posts and changes nothing (design §5.1). */
+    /** Runs against the saved key, off the UI thread: names what's missing, posts and changes nothing (design §5.3). */
     private void test() {
         if (editing == null) return;
         Key saved = ctx.settings.keys.stream().filter(x -> x.id.equals(editing.id)).findFirst().orElse(null);

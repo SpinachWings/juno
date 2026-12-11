@@ -43,7 +43,7 @@ public final class AgentPrompts {
         return Prompts.render(Prompts.sections(Prompts.load("wrappers/" + name + ".md")).get(key), values).trim();
     }
 
-    /** The refusal for a call from an agent that has been deleted meanwhile. */
+    /** The refusal for a call from an agent that has been archived meanwhile. */
     public static String agentGone() {
         return result("common", "call-failed", Map.of("reason", "this agent no longer exists"));
     }

@@ -55,9 +55,14 @@ public class Agent {
     public long archivedAt;
     /** Claude Code's conversation id; null until the first message of a conversation. */
     public String sessionId;
+    /**
+     * Every Claude Code session id this agent has had, across {@code /new} and resumes, so deleting it from the archive
+     * can remove all of Claude Code's transcripts of it.
+     */
+    public List<String> sessions = new ArrayList<>();
     /** Juno's id for the current conversation (names its journal). */
     public String conversationId;
-    /** "Always allow for this agent" permission rules (design §7.5). */
+    /** "Always allow for this agent" permission rules (design §7.4). */
     public List<AgentRule> rules = new ArrayList<>();
     /** Set while a turn runs, so a crash can be told from an idle shutdown. */
     public boolean turnOpen;
@@ -74,7 +79,7 @@ public class Agent {
     /** Juno only: reports that arrived while she worked, sent together when she is next free. */
     public List<String> pendingReports = new ArrayList<>();
 
-    /** "Always allow for this agent" (design §7.5). */
+    /** "Always allow for this agent" (design §7.4). */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class AgentRule {
         public String rule = "";

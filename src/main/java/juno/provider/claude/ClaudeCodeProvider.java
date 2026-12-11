@@ -53,6 +53,51 @@ public final class ClaudeCodeProvider implements Provider {
     @Override public VersionCheck checkVersion(String executable) { return ClaudeVersion.check(executable); }
 
     @Override
+    public List<String> loginCommand(String executable) {
+        List<String> c = ClaudeVersion.launcher(executable);
+        c.addAll(List.of("auth", "login"));
+        return c;
+    }
+
+    @Override
+    public List<String> logoutCommand(String executable) {
+        List<String> c = ClaudeVersion.launcher(executable);
+        c.addAll(List.of("auth", "logout"));
+        return c;
+    }
+
+    /** {@code claude auth status --json}: {@code loggedIn}, and the email (or the auth method) when signed in. */
+    @Override
+    public AuthStatus authStatus(String executable) {
+        try {
+            List<String> c = ClaudeVersion.launcher(executable);
+            c.addAll(List.of("auth", "status", "--json"));
+            ProcessBuilder pb = new ProcessBuilder(c);
+            cleanEnvironment(pb.environment());
+            Process p = pb.start();
+            p.getOutputStream().close();
+            byte[] out = p.getInputStream().readAllBytes(); // exits 1 when not signed in; the JSON says so anyway
+            p.waitFor(15, java.util.concurrent.TimeUnit.SECONDS);
+            com.fasterxml.jackson.databind.JsonNode j = Json.MAPPER.readTree(out);
+            if (j == null || !j.has("loggedIn")) return new AuthStatus(false, false, "");
+            String who = "";
+            for (String f : List.of("email", "emailAddress", "accountEmail")) {
+                if (j.path(f).isTextual() && !j.path(f).asText().isBlank()) { who = j.path(f).asText(); break; }
+            }
+            if (who.isEmpty() && j.path("account").path("email").isTextual()) who = j.path("account").path("email").asText();
+            if (who.isEmpty() && j.path("authMethod").isTextual() && !"none".equals(j.path("authMethod").asText())) {
+                who = j.path("authMethod").asText();
+            }
+            return new AuthStatus(true, j.path("loggedIn").asBoolean(), who);
+        } catch (IOException | RuntimeException e) {
+            return new AuthStatus(false, false, "");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new AuthStatus(false, false, "");
+        }
+    }
+
+    @Override
     public Path configFolder() { return claudeDir; }
 
     @Override

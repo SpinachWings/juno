@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * What the Test button can check of a GitLab key's git token (design §5.1). The token only needs {@code read_repository}
+ * What the Test button can check of a GitLab key's git token (design §5.3). The token only needs {@code read_repository}
  * and {@code write_repository}, which reach the repository over git, not the REST API, so the check is a {@code git
  * ls-remote}: the token is in that one git child's environment and nowhere else. Not run against a real GitLab yet.
  */

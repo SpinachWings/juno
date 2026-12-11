@@ -3,7 +3,7 @@ package juno.store;
 import java.util.Optional;
 
 /**
- * Where key tokens live (design §5.1). Tokens never go into settings.json: only a reference does, either
+ * Where key tokens live (design §5.3). Tokens never go into settings.json: only a reference does, either
  * {@code keyring:juno/key/<id>} (OS vault) or {@code env:VARIABLE}.
  */
 public interface TokenStore {

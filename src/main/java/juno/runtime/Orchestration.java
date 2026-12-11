@@ -21,8 +21,6 @@ import java.util.Map;
 public final class Orchestration {
     /** Juno's agent id. */
     public static final String JUNO = "juno";
-    /** Agent-to-agent messages in a chain before it stops without a message from the user (fixed). */
-    static final int HOP_LIMIT = 10;
 
     private final AgentRuntime rt;
     private final CommsStore store;
@@ -152,24 +150,25 @@ public final class Orchestration {
             rt.say(me, "✗ Message to " + target.name + " refused: not linked.", "warn");
             return Reply.refused(result("send_message", "not-linked", Map.of("to", target.name)));
         }
-        int hop = LoopGuard.nextHop(me.hop, HOP_LIMIT);
+        int limit = rt.settingsNow().hops();
+        int hop = LoopGuard.nextHop(me.hop, limit);
         if (hop < 0) {
             if (!guard.isStopped(me.id, target.id)) {
                 guard.stop(me.id, target.id);
                 String why = "⛔ Messages between " + me.name + " and " + target.name + " stopped: the chain reached "
-                        + HOP_LIMIT + " hops without a message from you. A message from you to either resets it.";
+                        + limit + " hops without a message from you. A message from you to either resets it.";
                 rt.say(me, why, "bad");
                 rt.say(target, why, "bad");
-                rt.notify(target, AgentPrompts.wrapper("loop-guard", Map.of("other", me.name, "hop_limit", HOP_LIMIT)));
+                rt.notify(target, AgentPrompts.wrapper("loop-guard", Map.of("other", me.name, "hop_limit", limit)));
             }
-            return Reply.refused(result("send_message", "hop-limit", Map.of("to", target.name, "hop_limit", HOP_LIMIT)));
+            return Reply.refused(result("send_message", "hop-limit", Map.of("to", target.name, "hop_limit", limit)));
         }
         target.hop = Math.max(target.hop, hop);
         rt.send(target, AgentPrompts.wrapper("message", Map.of("from", me.name, "text", text.strip())), "message");
         return Reply.ok(result("send_message", "delivered", Map.of("to", target.name)));
     }
 
-    /** A message from the user to {@code a}: its chain starts again (design §4.4). */
+    /** A message from the user to {@code a}: its chain starts again (design §4.3). */
     void fromUser(Agent a) {
         a.hop = 0;
         for (String other : guard.reset(a.id)) {
@@ -178,7 +177,7 @@ public final class Orchestration {
         }
     }
 
-    // ---------------------------------------------------------------- tasks and reports (design §4.2, §4.3)
+    // ---------------------------------------------------------------- tasks and reports (design §4.2)
 
     /** Gives an agent a task (Juno's tool, or /assign in her pane). Its report comes back to Juno. */
     Reply assign(String to, String task, boolean byUser) {
@@ -302,8 +301,8 @@ public final class Orchestration {
         rt.saved(b);
     }
 
-    /** The agent is leaving the board (archived): its links go, and the other agents are told. */
-    void deleted(Agent a) {
+    /** The agent left the board (archived): its links go, and the other agents are told. */
+    void leftBoard(Agent a) {
         for (String other : store.links().remove(a.id)) {
             LiveAgent l = rt.live(other);
             if (l == null) continue;
@@ -318,7 +317,7 @@ public final class Orchestration {
         return AgentPrompts.result(file, key, values);
     }
 
-    // ---------------------------------------------------------------- Juno's pane commands (design §8.2)
+    // ---------------------------------------------------------------- Juno's pane commands (design §8)
 
     /** /assign in Juno's pane: delivered by the app, no Juno tokens spent. Null if done, else why not. */
     public String assignByUser(String to, String task) {

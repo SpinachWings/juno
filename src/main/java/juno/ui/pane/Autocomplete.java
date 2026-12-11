@@ -29,10 +29,13 @@ final class Autocomplete {
     private final Function<String, List<Item>> source;
     private final Popup popup = new Popup();
     private final ListView<Item> list = new ListView<>();
+    private final Runnable send;
 
-    Autocomplete(TextArea input, Function<String, List<Item>> source) {
+    /** {@code send} sends the input as it stands (what Enter does with no suggestions open). */
+    Autocomplete(TextArea input, Function<String, List<Item>> source, Runnable send) {
         this.input = input;
         this.source = source;
+        this.send = send;
         list.getStyleClass().add("autocomplete");
         list.setPrefWidth(720);
         list.setCellFactory(v -> new ListCell<>() {
@@ -61,6 +64,9 @@ final class Autocomplete {
         input.textProperty().addListener((o, a, b) -> refresh());
         input.caretPositionProperty().addListener((o, a, b) -> refresh());
         input.addEventFilter(KeyEvent.KEY_PRESSED, this::key);
+        // While the popup shows, JavaFX hands keys such as Enter, Tab and the arrows to the popup's list rather than
+        // to the input: the list must answer them the same way, or Enter does nothing.
+        list.addEventFilter(KeyEvent.KEY_PRESSED, this::key);
         input.focusedProperty().addListener((o, a, b) -> { if (!b) popup.hide(); });
     }
 
@@ -79,10 +85,16 @@ final class Autocomplete {
             e.consume();
         } else if (c == KeyCode.TAB || (c == KeyCode.ENTER && !e.isShiftDown())) {
             Item it = list.getSelectionModel().getSelectedItem();
-            String typed = input.getText().substring(0, input.getCaretPosition());
-            // Enter on an exact, complete command sends it rather than re-inserting it.
-            if (c == KeyCode.ENTER && it != null && it.insert().strip().equalsIgnoreCase(typed.strip())) {
+            // Enter on something complete (a command with nothing more to type, e.g. /resume, or /report all) puts it
+            // in and sends it at once; one still wanting more (/assign → a name) is only
+            // filled in. Tab always only fills in.
+            if (c == KeyCode.ENTER && it != null && !it.insert().endsWith(" ")) {
+                String after = input.getText().substring(input.getCaretPosition());
+                input.setText(it.insert() + after);
+                input.positionCaret(it.insert().length());
                 popup.hide();
+                e.consume();
+                send.run();
                 return;
             }
             accept();

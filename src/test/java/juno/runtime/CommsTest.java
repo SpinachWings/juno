@@ -2,6 +2,7 @@ package juno.runtime;
 
 import static juno.TestRuntime.text;
 import static juno.TestRuntime.waitUntil;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -84,11 +85,40 @@ class CommsTest {
     }
 
     @Test
+    void aWorkingAgentHearsOfALinkAtOnce() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob"), jim = t.agent("jim");
+            t.rt.send(bob, "SLOW", "user");
+            waitUntil(() -> bob.turnOpen);
+            assertNull(t.rt.orchestration().linkByUser(jim, "bob", true));
+            waitUntil(() -> logged(t, bob, "[Link opened] You can now message jim."));
+            assertTrue(bob.notices.isEmpty(), "delivered into the running turn, not kept for later");
+            assertFalse(logged(t, jim, "[Link opened]"), "jim is idle: it hears with its next message");
+            assertFalse(jim.notices.isEmpty());
+        }
+    }
+
+    @Test
+    void slashCanTalkToSendsAnOptionalMessageWithTheLink() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            t.agent("code reviewer");
+            PaneCommands pc = new PaneCommands(t.rt);
+            assertTrue(pc.handle(bob, "/cantalkto code reviewer compare your API notes") instanceof PaneCommands.Outcome.Sent);
+            assertTrue(t.rt.orchestration().linked(bob, t.rt.byName("code reviewer").orElseThrow()));
+            waitUntil(() -> logged(t, bob, "compare your API notes"));
+            assertTrue(logged(t, bob, "[Link opened] You can now message code reviewer."));
+            assertEquals(new PaneCommands.Outcome.Said("bob and code reviewer are already linked.", "warn"),
+                    pc.handle(bob, "/cantalkto code reviewer"));
+        }
+    }
+
+    @Test
     void theLoopGuardStopsLongChainsUntilTheUserSpeaks() throws Exception {
         try (TestRuntime t = new TestRuntime(dir)) {
             Agent bob = t.agent("bob"), jim = t.agent("jim");
             t.rt.orchestration().linkByUser(bob, "jim", true);
-            bob.hop = Orchestration.HOP_LIMIT;
+            bob.hop = t.rt.settingsNow().hops();
             String r = text(t.call(bob, "send_message", "{\"to\":\"jim\",\"text\":\"11\"}"));
             assertTrue(r.startsWith("Not delivered"), r);
             assertTrue(t.notices(jim).stream().anyMatch(n -> n.startsWith("⛔")));
@@ -96,6 +126,68 @@ class CommsTest {
             assertEquals(0, bob.hop);
             r = text(t.call(bob, "send_message", "{\"to\":\"jim\",\"text\":\"1\"}"));
             assertTrue(r.startsWith("Delivered"), r);
+        }
+    }
+
+    @Test
+    void slashLoginSignsInWithTheCodePastedInThePane() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            PaneCommands pc = new PaneCommands(t.rt);
+            assertEquals(new PaneCommands.Outcome.Sent(), pc.handle(bob, "/login"));
+            waitUntil(() -> t.notices(bob).stream().anyMatch(n -> n.startsWith("Paste code here")));
+            assertTrue(t.notices(bob).stream().anyMatch(n -> n.contains("https://example.test/oauth")), "the link shows");
+            assertTrue(pc.handle(bob, "/login") instanceof PaneCommands.Outcome.Said s && s.text().contains("already running"));
+            pc.handle(bob, "good-code");
+            waitUntil(() -> t.notices(bob).stream().anyMatch(n -> n.startsWith("Signed in as tester@example.com")));
+            assertFalse(logged(t, bob, "good-code"), "the code never reaches the agent");
+            assertTrue(t.notices(bob).stream().noneMatch(n -> n.contains("good-code")), "nor the output");
+            assertFalse(t.rt.loginRunningIn(bob));
+            // After it, typing is for the agent again.
+            pc.handle(bob, "hello");
+            waitUntil(() -> logged(t, bob, "hello"));
+        }
+    }
+
+    @Test
+    void aWrongCodeOrStopEndsTheLogin() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            PaneCommands pc = new PaneCommands(t.rt);
+            pc.handle(bob, "/login");
+            waitUntil(() -> t.notices(bob).stream().anyMatch(n -> n.startsWith("Paste code here")));
+            pc.handle(bob, "wrong");
+            waitUntil(() -> t.notices(bob).stream().anyMatch(n -> n.startsWith("The login didn't finish")));
+            pc.handle(bob, "/login");
+            waitUntil(() -> t.notices(bob).stream().filter(n -> n.startsWith("Paste code here")).count() == 2);
+            pc.handle(bob, "/stop");
+            waitUntil(() -> t.notices(bob).contains("Login cancelled."));
+            assertFalse(t.rt.loginRunningIn(bob));
+            pc.handle(bob, "/logout");
+            waitUntil(() -> t.notices(bob).stream().anyMatch(n -> n.startsWith("Signed Claude Code out")));
+        }
+    }
+
+    @Test
+    void anExpiredLoginIsToldApartFromOtherFailures() {
+        assertTrue(AgentRuntime.loginExpired("Failed to authenticate: OAuth session expired and could not be refreshed"));
+        assertTrue(AgentRuntime.loginExpired("Invalid API key · Please run /login"));
+        assertFalse(AgentRuntime.loginExpired("API Error: 529 overloaded"));
+    }
+
+    @Test
+    void theHopLimitComesFromSettingsAndStaysInRange() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob"), jim = t.agent("jim");
+            t.rt.orchestration().linkByUser(bob, "jim", true);
+            t.rt.settingsNow().hopLimit = 2;
+            bob.hop = 2;
+            String r = text(t.call(bob, "send_message", "{\"to\":\"jim\",\"text\":\"3\"}"));
+            assertTrue(r.startsWith("Not delivered") && r.contains("2 hops"), r);
+            t.rt.settingsNow().hopLimit = 0;
+            assertEquals(1, t.rt.settingsNow().hops());
+            t.rt.settingsNow().idleMinutes = -5;
+            assertEquals(60_000L, t.rt.settingsNow().idleMillis());
         }
     }
 
@@ -141,6 +233,17 @@ class CommsTest {
             assertEquals(new PaneCommands.Outcome.Said("There's no agent named nobody. `list_agents` shows who you can "
                     + "reach.", "warn"), pc.handle(t.rt.juno(), "/assign nobody x"));
             assertEquals(new PaneCommands.Outcome.Said("/report works only in Juno's pane.", "warn"), pc.handle(bob, "/report all"));
+        }
+    }
+
+    @Test
+    void slashAssignTakesNamesWithSpaces() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            t.agent("code reviewer");
+            PaneCommands pc = new PaneCommands(t.rt);
+            assertArrayEquals(new String[] {"code reviewer", "look at the diff"}, pc.splitName("code reviewer look at the diff"));
+            assertArrayEquals(new String[] {"bob", "tidy up"}, pc.splitName("bob\ttidy up"));
+            assertNull(pc.splitName("code reviewer"));
         }
     }
 

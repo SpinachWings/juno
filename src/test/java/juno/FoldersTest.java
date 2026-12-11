@@ -86,20 +86,7 @@ class FoldersTest {
         assertThrows(FolderException.class, () -> folder.rename("c.txt", "b.md"));
         String f = folder.createFolder("", "dir");
         assertEquals("folder", folder.rename(f, "folder"));
-        assertTrue(folder.isFolder("folder"));
-    }
-
-    @Test
-    void moveIntoAFolderAndNotIntoItself() {
-        folder.createFolder("", "one");
-        folder.createFolder("one", "two");
-        String n = folder.createFile("", "n");
-        assertEquals("one/two/n.md", folder.move(n, "one/two"));
-        assertEquals("n.md", folder.move("one/two/n.md", ""));
-        assertThrows(FolderException.class, () -> folder.move("one", "one/two"));
-        assertThrows(FolderException.class, () -> folder.move("one", "one"));
-        folder.createFile("one", "n");
-        assertThrows(FolderException.class, () -> folder.move("n.md", "one"));
+        assertTrue(Files.isDirectory(dir.resolve("folder")));
     }
 
     @Test
@@ -125,7 +112,6 @@ class FoldersTest {
         assertThrows(FolderException.class, () -> folder.read(outside.toString()));
         assertThrows(FolderException.class, () -> folder.write("a/../../secret.md", "x"));
         assertThrows(FolderException.class, () -> folder.delete("../secret.md"));
-        assertThrows(FolderException.class, () -> folder.move("../secret.md", ""));
         assertEquals("secret", Files.readString(outside));
     }
 
@@ -152,10 +138,11 @@ class FoldersTest {
         folder.createFile("a", "n.md");
         folder.write("a/n.md", "hello");
         Path elsewhere = Files.writeString(tmp.resolve("outside.txt"), "from another folder");
-        assertEquals("a copy", folder.paste(dir.resolve("a"), ""));
-        assertEquals("hello", folder.read("a copy/n.md"));
-        assertEquals("a/n copy.md", folder.paste(dir.resolve("a/n.md"), "a"));
-        assertEquals("a/n copy 2.md", folder.paste(dir.resolve("a/n.md"), "a"));
+        folder.createFolder("", "b");
+        assertEquals("b/a", folder.paste(dir.resolve("a"), "b"));
+        assertEquals("hello", folder.read("b/a/n.md"));
+        assertThrows(FolderException.class, () -> folder.paste(dir.resolve("a/n.md"), "a"), "a clash is refused");
+        assertThrows(FolderException.class, () -> folder.paste(dir.resolve("a"), ""), "a clash is refused");
         assertEquals("outside.txt", folder.paste(elsewhere, ""));
         assertEquals("from another folder", folder.read("outside.txt"));
         assertThrows(FolderException.class, () -> folder.paste(dir.resolve("a"), "a"), "not into itself");

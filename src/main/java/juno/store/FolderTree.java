@@ -91,10 +91,6 @@ public final class FolderTree {
         }
     }
 
-    public boolean isFolder(String rel) {
-        return Files.isDirectory(resolve(rel));
-    }
-
     public boolean isFile(String rel) {
         return Files.isRegularFile(resolve(rel));
     }
@@ -148,17 +144,6 @@ public final class FolderTree {
         return moveTo(from, to);
     }
 
-    /** Moves a file or folder into {@code newParent}. Returns the new path. */
-    public String move(String rel, String newParent) {
-        Path from = resolveExisting(rel);
-        Path dir = resolveFolder(newParent);
-        if (Files.isDirectory(from) && (dir.equals(from) || dir.startsWith(from)))
-            throw new FolderException("A folder can't be moved into itself.");
-        Path to = child(dir, from.getFileName().toString());
-        if (to.equals(from)) return rel;
-        return moveTo(from, to);
-    }
-
     private String moveTo(Path from, Path to) {
         if (Files.exists(to)) throw new FolderException("There is already something called " + to.getFileName() + " there.");
         try {
@@ -186,7 +171,7 @@ public final class FolderTree {
 
     /**
      * Pastes a copy of {@code source} (a file or folder anywhere, e.g. in another listed folder) into the folder
-     * {@code intoRel}. A name already there gets " copy" (then " copy 2"…) before its extension. Returns the new path.
+     * {@code intoRel}. A name already there is refused, as for a move. Returns the new path.
      */
     public String paste(Path source, String intoRel) {
         Path dir = resolveFolder(intoRel);
@@ -195,12 +180,9 @@ public final class FolderTree {
         if (Files.isDirectory(from) && dir.startsWith(from)) throw new FolderException("A folder can't be pasted into itself.");
         String name = from.getFileName().toString();
         Path to = dir.resolve(name);
-        for (int n = 1; Files.exists(to); n++) {
-            int dot = Files.isDirectory(from) ? -1 : name.lastIndexOf('.');
-            String base = dot > 0 ? name.substring(0, dot) : name;
-            String ext = dot > 0 ? name.substring(dot) : "";
-            to = dir.resolve(base + (n == 1 ? " copy" : " copy " + n) + ext);
-        }
+        // Like a move: never over something already there, and no " copy" renaming.
+        if (Files.exists(to, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            throw new FolderException("There is already something called " + name + " in " + dir + ".");
         try (Stream<Path> walk = Files.walk(from)) {
             for (Path p : walk.toList()) {
                 Path target = to.resolve(from.relativize(p).toString());

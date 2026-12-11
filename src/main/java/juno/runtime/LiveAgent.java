@@ -18,14 +18,14 @@ public final class LiveAgent {
     Journal journal;
     /** What the running process was started with, to tell when a settings change needs a restart. */
     String launched;
-    /** This process's clients of the host MCP servers, with the key's token (design §6.3). Gone with the process. */
+    /** This process's clients of the host MCP servers, with the key's token (design §6). Gone with the process. */
     final Map<String, HostAccess.Upstream> upstreams = new LinkedHashMap<>();
     boolean stopRequested;
     long lastActivity = System.currentTimeMillis();
     final Map<String, PendingPermission> permissions = new LinkedHashMap<>();
     final List<AgentEvent> history = new ArrayList<>();
 
-    // Meters (design §7.4)
+    // Meters (design §7.3)
     public long contextTokens;
     public long contextWindow;
     public long lastTurnTokens;
@@ -57,7 +57,7 @@ public final class LiveAgent {
         }
     }
 
-    /** A permission prompt waiting for the user (design §7.5). */
+    /** A permission prompt waiting for the user (design §7.4). */
     public static final class PendingPermission {
         public final String id;
         public final String tool;

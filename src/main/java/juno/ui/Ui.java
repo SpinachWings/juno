@@ -81,7 +81,9 @@ public final class Ui {
             Tooltip t = new Tooltip(tip);
             t.setWrapText(true);
             t.setMaxWidth(380);
-            Tooltip.install(node, t);
+            // A control's own tooltip property, so the tips for cut-off text (truncationTips) never replace it.
+            if (node instanceof javafx.scene.control.Control c) c.setTooltip(t);
+            else Tooltip.install(node, t);
         }
         return node;
     }

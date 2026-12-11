@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * What Juno knows about the host's MCP tools (design §6.3). Agents run the read-only tools without asking; every other
+ * What Juno knows about the host's MCP tools (design §6). Agents run the read-only tools without asking; every other
  * tool of the host's server makes Claude Code ask the user, as it would for any MCP tool. The proxy itself decides
  * nothing: it hides the token, marks replies and notes opened PRs/MRs.
  */

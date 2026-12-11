@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The git environment of design §5.1.1: what an agent's process may reach. The
+ * The git environment of design §5.3: what an agent's process may reach. The
  * user's credential helpers, SSH agent and tokens in the environment never get through; without a key only local
  * repositories work; with one, HTTPS works and SSH remotes are rewritten to it so the token applies. All of it is
  * environment of that one process: nothing goes into git config or remote URLs.
@@ -25,7 +25,7 @@ public final class GitAccess {
     }
 
     /**
-     * An agent's process (design §5.1.1). {@code hosts}: the hosts of its keys. Without a key nothing changes: the agent
+     * An agent's process (design §5.3). {@code hosts}: the hosts of its keys. Without a key nothing changes: the agent
      * uses the user's own git setup, like Claude Code. With one, git reaches those hosts only with the key, through
      * {@code helper}.
      */

@@ -65,7 +65,7 @@ public final class ClaudeVersion {
 
     /**
      * The command that starts {@code executable}: native executables directly, anything else (npm's {@code .cmd}
-     * shims) through {@code cmd.exe /c} on Windows (design §12).
+     * shims) through {@code cmd.exe /c} on Windows (design §10).
      */
     public static List<String> launcher(String executable) {
         List<String> cmd = new ArrayList<>();

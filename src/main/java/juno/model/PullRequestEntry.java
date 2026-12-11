@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import juno.store.Json;
 import java.util.UUID;
 
-/** A PR/MR an agent opened, as listed in the PRs tab (design §7.11). It stays until you close the entry. */
+/** A PR/MR an agent opened, as listed in the PRs tab (design §9). It stays until you close the entry. */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class PullRequestEntry {
     public String id = UUID.randomUUID().toString();

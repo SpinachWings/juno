@@ -60,7 +60,7 @@ public final class Links {
         return links.removeIf(l -> l.joins(x, y));
     }
 
-    /** Removes every link of a deleted agent; returns the agents it was linked to. */
+    /** Removes every link of an agent that left the board; returns the agents it was linked to. */
     public List<String> remove(String x) {
         List<String> others = of(x);
         links.removeIf(l -> l.has(x));

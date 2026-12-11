@@ -1,12 +1,10 @@
 package juno.app;
 
-import juno.ui.settings.SettingsWindow;
 import juno.ui.Icons;
 import juno.ui.Theme;
 import juno.ui.Ui;
 import java.io.IOException;
 import javafx.application.Application;
-import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
 
@@ -37,11 +35,5 @@ public final class JunoApp extends Application {
         stage.setScene(scene);
         stage.show();
         window.checkClaude();
-
-        if (!ctx.settings.welcomed) {
-            ctx.settings.welcomed = true;
-            ctx.save();
-            Platform.runLater(() -> SettingsWindow.show(ctx, stage, SettingsWindow.Page.ABOUT));
-        }
     }
 }

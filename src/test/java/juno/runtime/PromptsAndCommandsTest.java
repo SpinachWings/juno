@@ -47,7 +47,7 @@ class PromptsAndCommandsTest {
     @Test
     void theCommandListIsSmall() {
         assertEquals(List.of("cantalkto", "stoptalkingto", "checkforcomments", "checkformergeconflicts", "stop", "resume",
-                        "new", "compact", "help", "assign", "report"),
+                        "login", "logout", "new", "compact", "help", "assign", "report"),
                 CommandRegistry.all().stream().map(CommandRegistry.Command::name).toList());
         assertEquals(new PaneCommands.Parsed("assign", "bob fix it"), PaneCommands.parse("/Assign bob fix it"));
     }

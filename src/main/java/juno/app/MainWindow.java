@@ -97,9 +97,9 @@ public final class MainWindow {
         usage.setTooltip(new javafx.scene.control.Tooltip("Your Claude plan's limits, from Claude Code's rate-limit "
                 + "events. Shown once an agent has run."));
 
-        Button settings = Ui.button("Settings", () -> SettingsWindow.show(ctx, stage, SettingsWindow.Page.KEYS));
+        Button settings = Ui.button("Settings", () -> SettingsWindow.show(ctx, stage, SettingsWindow.Page.ABOUT));
 
-        HBox bar = new HBox(10, logo, add, boardToggle, agentsToggle, folders, prs, archived, Ui.grow(), inbox.button(), usage, settings);
+        HBox bar = new HBox(10, logo, add, agentsToggle, boardToggle, folders, prs, archived, Ui.grow(), inbox.button(), usage, settings);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("toolbar-bar");
 

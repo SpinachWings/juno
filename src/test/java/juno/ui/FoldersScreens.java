@@ -80,7 +80,6 @@ public final class FoldersScreens {
         JunoHome home = new JunoHome(scratch.resolve("home"));
         ctx = new AppContext(home, memory, new ClaudeCodeProvider(scratch.resolve("claude")));
         ctx.skills.refreshBundled(ctx.settings);
-        ctx.settings.welcomed = true;
         ctx.save();
         ctx.runtime.start();
 
@@ -273,6 +272,99 @@ public final class FoldersScreens {
         shot("20-undone");
         System.out.println("conflict left the disk alone: " + Files.readString(notes.resolve("todo.txt")).contains("again"));
 
+        // The folder holding both is listed too, so my-notes shows twice: as its own listed folder and inside it.
+        Path outer = notes.getParent();
+        run(() -> {
+            ctx.settings.folders.add(outer.toString());
+            ctx.save();
+        });
+        Thread.sleep(500);
+        int notesRow = -1;
+        for (int i = 0; i < tree().getRoot().getChildren().size(); i++) if (absolute(rootItem(i)).equals(notes)) notesRow = i;
+        TreeItem<Object> notesTop = rootItem(notesRow);
+        run(() -> tree().getSelectionModel().select(notesTop));
+        run(() -> ((javafx.scene.control.Button) window.root().lookupAll(".button").stream()
+                .filter(n -> n instanceof javafx.scene.control.Button b && "⟳".equals(b.getText())).findFirst().orElseThrow()).fire());
+        Thread.sleep(400);
+        boolean[] stayed = new boolean[1];
+        run(() -> {
+            TreeItem<Object> sel = tree().getSelectionModel().getSelectedItem();
+            stayed[0] = sel != null && sel.getParent() == tree().getRoot() && absolute(sel).equals(notes);
+        });
+        System.out.println("refresh kept the listed folder selected: " + stayed[0]);
+        // A file opened under the listed my-notes follows a move made inside the outer folder.
+        TreeItem<Object> outerTop = rootItem(tree().getRoot().getChildren().size() - 1);
+        select(notes.resolve("todo.txt"));
+        Thread.sleep(300);
+        run(() -> {
+            outerTop.setExpanded(true);
+            TreeItem<Object> inOuter = find(outerTop, notes.resolve("todo.txt"));
+            for (var q = inOuter.getParent(); q != null; q = q.getParent()) q.setExpanded(true);
+            tree().getSelectionModel().select(inOuter);
+        });
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.X, false, true, false, false)));
+        run(() -> tree().getSelectionModel().select(find(outerTop, notes.resolve("daily"))));
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.V, false, true, false, false)));
+        Thread.sleep(500);
+        boolean[] followed = new boolean[1];
+        run(() -> followed[0] = ((javafx.scene.control.TabPane) window.root().lookup(".tab-pane")).getTabs().stream()
+                .anyMatch(t -> t.getText() != null && t.getText().startsWith("todo.txt"))
+                && Files.exists(notes.resolve("daily/todo.txt")));
+        System.out.println("moved inside the outer folder, tab still open: " + followed[0]);
+        boolean[] kept = new boolean[1];
+        run(() -> {
+            TreeItem<Object> sel = tree().getSelectionModel().getSelectedItem();
+            // The tree's rows are rebuilt on refresh: compare with the outer folder's row as it is now.
+            TreeItem<Object> top = rootItem(tree().getRoot().getChildren().size() - 1);
+            kept[0] = sel != null && absolute(sel).equals(notes.resolve("daily/todo.txt")) && isUnder(sel, top);
+        });
+        System.out.println("selection stayed in the outer folder: " + kept[0]);
+        shot("21-nested-folders");
+
+        // A big paste runs in the background: the window keeps answering and the tree says what it is doing.
+        Path big = notes.resolve("big.bin");
+        try (var raf = new java.io.RandomAccessFile(big.toFile(), "rw")) {
+            raf.setLength(2000L * 1024 * 1024);
+        }
+        run(() -> ((javafx.scene.control.Button) window.root().lookupAll(".button").stream()
+                .filter(n -> n instanceof javafx.scene.control.Button b && "⟳".equals(b.getText())).findFirst().orElseThrow()).fire());
+        Thread.sleep(400);
+        run(() -> {
+            TreeItem<Object> top = null;
+            for (TreeItem<Object> c : tree().getRoot().getChildren()) if (absolute(c).equals(notes)) top = c;
+            TreeItem<Object> row = find(top, big);
+            if (row == null) {
+                top.setExpanded(true);
+                row = find(top, big);
+            }
+            tree().getSelectionModel().select(row);
+        });
+        Thread.sleep(300);
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.C, false, true, false, false)));
+        run(() -> tree().getSelectionModel().select(find(tree().getRoot(), repo.resolve("src"))));
+        long t0 = System.nanoTime();
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.V, false, true, false, false)));
+        long pasteCall = (System.nanoTime() - t0) / 1_000_000;
+        String[] saying = {""};
+        long slowest = 0;
+        for (int i = 0; i < 150 && saying[0].isEmpty() && !Files.exists(repo.resolve("src/big.bin.done")); i++) {
+            long t1 = System.nanoTime();
+            run(() -> saying[0] = window.root().lookupAll(".label").stream()
+                    .filter(n -> n instanceof javafx.scene.control.Label l && l.getText() != null
+                            && l.getText().startsWith("Pasting"))
+                    .map(n -> ((javafx.scene.control.Label) n).getText()).findFirst().orElse(""));
+            slowest = Math.max(slowest, (System.nanoTime() - t1) / 1_000_000);
+            Thread.sleep(20);
+        }
+        System.out.println("big paste returned at once (" + pasteCall + " ms), window answered within " + slowest
+                + " ms while copying, tree said: \"" + saying[0] + "\"");
+        for (int i = 0; i < 300 && !(Files.exists(repo.resolve("src/big.bin")) && Files.size(repo.resolve("src/big.bin"))
+                == Files.size(big)); i++) Thread.sleep(100);
+        Thread.sleep(500);
+        System.out.println("big paste finished: " + (Files.size(repo.resolve("src/big.bin")) == Files.size(big)));
+        Files.deleteIfExists(repo.resolve("src/big.bin"));
+        Files.deleteIfExists(big);
+
         ctx.runtime.shutdown();
         Platform.exit();
         System.exit(0);
@@ -311,6 +403,11 @@ public final class FoldersScreens {
     }
 
     @SuppressWarnings("unchecked")
+    private static boolean isUnder(TreeItem<Object> it, TreeItem<Object> ancestor) {
+        for (var q = it; q != null; q = q.getParent()) if (q == ancestor) return true;
+        return false;
+    }
+
     private static TreeView<Object> tree() {
         return (TreeView<Object>) window.root().lookup(".folders-tree");
     }

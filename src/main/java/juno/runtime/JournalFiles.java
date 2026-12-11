@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 /**
- * Juno's own record of earlier conversations (design §7.9): the journal and log of each conversation an agent had.
+ * Juno's own record of earlier conversations (design §7.6): the journal and log of each conversation an agent had.
  * The current one is always kept; of the others, the last {@value #KEEP} younger than {@value #MAX_DAYS} days are.
  */
 final class JournalFiles {

@@ -203,10 +203,33 @@ class RuntimeTest {
             assertEquals("Juno can't be archived.", t.rt.archive(t.rt.juno()));
             assertNull(t.rt.archive(bob));
             assertEquals(1, t.rt.archived().size());
-            assertNull(t.rt.deleteArchived(bob.id, false));
+            assertNull(t.rt.deleteArchived(bob.id));
             assertNull(t.rt.live(bob.id));
             assertFalse(Files.exists(t.home.agentDir(bob.id)));
             assertTrue(Files.isDirectory(Path.of(bob.folders.get(0))), "its folders are never touched");
+        }
+    }
+
+    @Test
+    void deletingFromTheArchiveRemovesTheTranscriptsOfEveryConversation() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            t.rt.send(bob, "one", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            assertNull(t.rt.newConversation(bob));
+            t.rt.send(bob, "two", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE && bob.sessions.size() == 2);
+            Path project = Files.createDirectories(dir.resolve("claude/projects/C--work-bob"));
+            List<Path> transcripts = new java.util.ArrayList<>();
+            for (String s : bob.sessions) {
+                transcripts.add(Files.writeString(project.resolve(s + ".jsonl"), "{}"));
+                transcripts.add(Files.createDirectories(project.resolve(s)));
+            }
+            Path other = Files.writeString(project.resolve("someone-else.jsonl"), "{}");
+            assertNull(t.rt.archive(bob));
+            assertNull(t.rt.deleteArchived(bob.id));
+            for (Path p : transcripts) assertFalse(Files.exists(p), p + " is gone");
+            assertTrue(Files.exists(other), "other sessions are untouched");
         }
     }
 

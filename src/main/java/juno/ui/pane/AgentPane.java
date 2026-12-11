@@ -67,6 +67,7 @@ public final class AgentPane {
     private final List<Node> boardOnly = new ArrayList<>();
     private boolean embedded;
     private String shownPermission;
+    private final AgentRuntime.Listener listener;
 
     public AgentPane(AppContext ctx, Agent agent, PaneHost host) {
         this.ctx = ctx;
@@ -86,19 +87,22 @@ public final class AgentPane {
         modelLabel.setMinWidth(0);
         name.setMinWidth(Region.USE_PREF_SIZE);
         status.setMinWidth(Region.USE_PREF_SIZE);
-        Ui.withTip(resume, "Resume (/resume): continue after an interruption, with a recap of what was done");
-        Ui.withTip(stop, "Stop the current turn (/stop); the conversation is kept");
+        // ⟳ and ■ are often disabled, and JavaFX shows no tooltip on a disabled control: the tip sits on a holder.
+        Node resumeHolder = tipHolder(resume, "Resume (/resume): continue after an interruption or a failure, with a "
+                + "recap of what was done. Available when the agent is Interrupted or Failed.");
+        Node stopHolder = tipHolder(stop, "Stop (/stop): interrupt the current turn; the conversation is kept. "
+                + "Available while the agent is working.");
         Button edit = Ui.button("⋯", this::edit);
-        Ui.withTip(edit, juno ? "Juno's settings: colour, model, effort, allowed rules"
-                : "Settings: name, colour, folders, model, effort, keys, allowed rules, delete");
+        Ui.withTip(edit, editTip(agent));
         Button right = Ui.button("⇥", () -> host.split(agent.id, true));
-        Ui.withTip(right, "Add an agent to the right, in this row");
+        Ui.withTip(right, "Add an agent to the right of this pane, in this row (a new one, or one you hid)");
         Button down = Ui.button("⤓", () -> host.split(agent.id, false));
-        Ui.withTip(down, "Add an agent in a new row below");
+        Ui.withTip(down, "Add an agent in a new row below this one (a new one, or one you hid)");
         Button hide = Ui.button("✕", () -> host.hide(agent.id));
         Ui.withTip(hide, "Hide this pane. " + agent.name + " keeps running; show it again from the agent list.");
-        Ui.withTip(maximise, "Fill the board (double-click the bar; Esc restores)");
-        top = new HBox(6, status, unread, name, where, Ui.grow(), modelLabel, resume, stop, right, down, maximise);
+        Ui.withTip(maximise, "Maximise: this pane fills the whole board for a while, the others stay where they "
+                + "were. Click again, double-click the bar or press Esc to put the board back.");
+        top = new HBox(6, status, unread, name, where, Ui.grow(), modelLabel, resumeHolder, stopHolder, right, down, maximise);
         if (!juno) top.getChildren().add(hide); // Juno is always on the board (design §3)
         top.getChildren().add(edit);
         boardOnly.addAll(List.of(right, down, maximise));
@@ -122,7 +126,7 @@ public final class AgentPane {
         input.setWrapText(true);
         input.setPrefRowCount(3);
         input.getStyleClass().add("pane-input");
-        Autocomplete ac = new Autocomplete(input, this::suggestions);
+        Autocomplete ac = new Autocomplete(input, this::suggestions, this::submit);
         input.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
             if (e.getCode() == KeyCode.ENTER && !e.isShiftDown() && !ac.showing()) {
                 e.consume();
@@ -153,7 +157,7 @@ public final class AgentPane {
 
         LiveAgent l = runtime.live(agent.id);
         if (l != null) output.addAll(l.history());
-        runtime.addListener(new AgentRuntime.Listener() {
+        listener = new AgentRuntime.Listener() {
             @Override public void changed(Agent a) { if (a == agent) Platform.runLater(AgentPane.this::refresh); }
 
             @Override public void event(Agent a, AgentEvent e) {
@@ -179,8 +183,20 @@ public final class AgentPane {
                     refresh();
                 });
             }
-        });
+        };
+        runtime.addListener(listener);
         refresh();
+    }
+
+    /** The tooltip of ⋯, on a pane and in the Agents list. */
+    public static String editTip(Agent a) {
+        return Orchestration.isJuno(a) ? "Juno's settings: colour, model, effort and the rules you always allowed"
+                : "Settings: name, colour, folders, model, effort, keys, the rules you always allowed, and Archive";
+    }
+
+    /** The pane is gone for good (its agent was archived): it stops listening to the runtime. */
+    public void dispose() {
+        runtime.removeListener(listener);
     }
 
     public BorderPane root() {
@@ -193,8 +209,21 @@ public final class AgentPane {
     }
 
     private static boolean isButton(Node n) {
-        for (Node x = n; x != null; x = x.getParent()) if (x instanceof Button) return true;
+        for (Node x = n; x != null; x = x.getParent()) {
+            if (x instanceof Button || x.getStyleClass().contains("tip-holder")) return true;
+        }
         return false;
+    }
+
+    /** A button inside a holder that carries its tooltip, so the tip shows even while the button is disabled. */
+    private static Node tipHolder(Button b, String tip) {
+        StackPane holder = new StackPane(b);
+        holder.getStyleClass().add("tip-holder");
+        Tooltip t = new Tooltip(tip);
+        t.setWrapText(true);
+        t.setMaxWidth(380);
+        Tooltip.install(holder, t);
+        return holder;
     }
 
     private void maximise() {
@@ -231,7 +260,7 @@ public final class AgentPane {
 
     private void refresh() {
         LiveAgent l = runtime.live(agent.id);
-        if (l == null) return; // deleted; the board drops the pane
+        if (l == null) return; // archived; the board drops the pane
         status.setText(agent.statusText());
         status.getStyleClass().removeAll("good", "warn", "bad", "done");
         switch (agent.status) {
@@ -278,7 +307,7 @@ public final class AgentPane {
         return s;
     }
 
-    /** "can talk to" with each name in its colour (design §7.4); Juno talks to everyone. */
+    /** "can talk to" with each name in its colour (design §4.1); Juno talks to everyone. */
     private void refreshContacts() {
         Label lead = Ui.dim("can talk to:");
         lead.setMinWidth(Region.USE_PREF_SIZE);
@@ -324,7 +353,7 @@ public final class AgentPane {
         if (permId != null) cards.getChildren().add(permissionCard(perms.get(0)));
     }
 
-    /** Allow once, always allow (with the rule editable first), or deny (design §7.5). */
+    /** Allow once, always allow (with the rule editable first), or deny (design §7.4). */
     private VBox permissionCard(LiveAgent.PendingPermission pp) {
         Label title = new Label("🔐 " + agent.name + " wants " + pp.tool + ": " + permissionDetail(pp));
         title.setWrapText(true);

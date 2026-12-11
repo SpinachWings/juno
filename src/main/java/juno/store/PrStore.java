@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** {@code ~/.juno/prs.json}: the PRs/MRs agents opened that the user hasn't closed in the PRs tab (design §7.11). */
+/** {@code ~/.juno/prs.json}: the PRs/MRs agents opened that the user hasn't closed in the PRs tab (design §9). */
 public final class PrStore {
     private final Path file;
     private final List<PullRequestEntry> entries = new ArrayList<>();

@@ -133,7 +133,11 @@ public final class BoardView implements PaneHost {
 
     private void agentsChanged() {
         layout.reconcile(ids());
-        panes.keySet().removeIf(id -> ctx.runtime.live(id) == null);
+        panes.entrySet().removeIf(e -> {
+            if (ctx.runtime.live(e.getKey()) != null) return false;
+            e.getValue().dispose();
+            return true;
+        });
         rebuild();
         persist();
     }
@@ -166,7 +170,8 @@ public final class BoardView implements PaneHost {
     @Override
     public void archived(Agent a) {
         layout.remove(a.id);
-        panes.remove(a.id);
+        AgentPane p = panes.remove(a.id);
+        if (p != null) p.dispose();
         if (a.id.equals(maximised)) maximised = null;
         if (a.id.equals(borrowed)) borrowed = null;
         rebuild();

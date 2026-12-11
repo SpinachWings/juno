@@ -19,7 +19,7 @@ import java.util.function.Consumer;
 
 /**
  * One CLI process of one agent (design §10): writes messages to its input as JSON lines, reads its events on a
- * thread, and keeps the raw output in the agent's log (rotated above 5 MB, one old copy; design §7.9).
+ * thread, and keeps the raw output in the agent's log (rotated above 5 MB, one old copy; design §7.6).
  */
 public final class AgentProcess {
     static final long LOG_LIMIT = 5L * 1024 * 1024;
@@ -47,14 +47,7 @@ public final class AgentProcess {
         List<String> cmd = provider.commandLine(spec);
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(spec.workingDir().toFile());
         Map<String, String> env = pb.environment();
-        for (String drop : provider.environmentToRemove()) {
-            if (drop.endsWith("*")) {
-                String prefix = drop.substring(0, drop.length() - 1);
-                env.keySet().removeIf(k -> k.startsWith(prefix));
-            } else {
-                env.remove(drop);
-            }
-        }
+        provider.cleanEnvironment(env);
         env.putAll(provider.environment(spec));
         spec.gitEnvironment().forEach((k, v) -> {
             if (v == null) env.remove(k);

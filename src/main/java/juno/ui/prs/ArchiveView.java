@@ -20,7 +20,7 @@ import javafx.scene.layout.VBox;
 
 /**
  * The Archived tab (design §7.6): agents taken off the board with their conversation, newest first. Restore puts one
- * back on the board; Delete removes it for good, and can also remove Claude Code's transcript of its conversation.
+ * back on the board; Delete removes it for good, with Claude Code's transcripts of its conversations.
  */
 public final class ArchiveView {
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("d MMM HH:mm");
@@ -84,11 +84,9 @@ public final class ArchiveView {
 
     private void delete(Agent a) {
         var w = root.getScene().getWindow();
-        if (!Ui.confirm(w, "Delete " + a.name, "Delete " + a.name + " for good? Its conversation in Juno goes; its folders "
-                + "are untouched.", "Delete")) return;
-        boolean transcripts = Ui.confirm(w, "Claude Code's transcript", "Also delete Claude Code's own transcript of "
-                + a.name + "'s last conversation?", "Delete it too");
-        String err = ctx.runtime.deleteArchived(a.id, transcripts);
+        if (!Ui.confirm(w, "Delete " + a.name, "Delete " + a.name + " for good? Its conversations go, in Juno and in Claude "
+                + "Code's own transcripts; its folders are untouched. This can't be undone.", "Delete")) return;
+        String err = ctx.runtime.deleteArchived(a.id);
         if (err != null) Ui.error(w, "Delete", err);
     }
 }

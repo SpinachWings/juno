@@ -14,7 +14,7 @@ On top of that Juno adds:
 ## Requirements
 
 - Java 27 and Maven (JavaFX comes through Maven).
-- Claude Code **2.1.314 or later**, logged in, on your `PATH` or with its full path set in Settings → Claude Code.
+- Claude Code **2.1.314 or later**, signed in (or sign in from Juno with `/login`), on your `PATH` or with its full path set in Settings → Claude Code.
 - Optional: GitHub or GitLab tokens, if you want agents to use a separate account (see *Keys*).
 - Windows first; macOS and Linux should work.
 
@@ -30,13 +30,14 @@ To try it without touching your real data, point it at a scratch folder first (P
 $env:JUNO_HOME = "$env:TEMP\juno-scratch"; mvn javafx:run
 ```
 
-`mvn verify` builds and runs the tests. On the first start, Settings opens on its About page, which explains
-everything below in more detail.
+`mvn verify` builds and runs the tests. Settings opens on its About page, which explains everything below in more
+detail.
 
 ## Using it
 
-- **Agents:** + New agent (or ⇥ / ⤓ on a pane) asks for a name, colour, the folders it works in, model, effort and an
-  optional key. ⋯ on a pane changes them later.
+- **Agents:** + New agent (or ⇥ / ⤓ on a pane) asks for a name, colour (any, from a picker), the folders it works in, model, effort and an
+  optional key. ⋯ on a pane (or in the Agents list) changes them later, or archives the agent: it leaves the board with its
+  conversation kept, and the Archived tab restores it.
 - **The board** is made of rows: drag the line between rows to resize a whole row, the line between two panes to
   resize just those. Drag a pane's top bar onto another to swap them; double-click it to maximise.
 - **Talking:** type in a pane. Typing while an agent works adds to its current turn, as in Claude Code. Anything that
@@ -47,19 +48,23 @@ everything below in more detail.
 
 | Command | Where | What |
 | --- | --- | --- |
-| `/cantalkto <name>` / `/stoptalkingto <name>` | agents | Link or unlink two agents |
+| `/cantalkto <name> [message]` / `/stoptalkingto <name>` | agents | Link or unlink two agents; the message tells this agent what to do with the link |
 | `/checkforcomments` / `/checkformergeconflicts` | agents | Work through a PR's review comments or merge conflicts with you |
 | `/stop` / `/resume` | any | Interrupt a turn / continue after an interruption |
+| `/login` / `/logout` | any | Sign Claude Code in or out for every agent (paste the browser's code in the pane) |
 | `/new` / `/compact` / `/help` | any | New conversation / compact it / list the commands |
 | `/assign <name> <task>` | Juno | Give an agent a task; its report comes back to Juno |
 | `/report <name>` or `/report all` | Juno | Ask agents where they stand |
 
-- **Folders:** add any folders (notes, a project, your dev directory). Cut, copy and paste files, undo with Ctrl+Z
+- **Folders:** add any folders (notes, a project, your dev directory). Cut, copy, paste and drag files, also between
+  the listed folders, undo with Ctrl+Z
   (deleted files go to your system trash when Juno closes), Ctrl+click a name to jump to its declaration, see lines
   changed since the last commit, switch between git worktrees, zoom with Ctrl + / Ctrl −.
 - **Keys:** a GitHub or GitLab token per key, kept in your OS keyring. Give one to an agent and it uses that account
   for git and PRs; without one it uses your own git setup, like Claude Code.
 - **Skills:** skill packs in Settings → Skills go to every agent but Juno; the superpowers pack is bundled.
+- **Limits** (Settings → Claude Code): how many messages two agents can trade without you before Juno stops them
+  (default 10), and how long an idle agent's process stays open (default 10 minutes; its next message resumes it).
 
 ## Where data lives
 

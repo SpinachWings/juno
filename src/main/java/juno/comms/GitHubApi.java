@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** GitHub's REST API, for the key's Test button (design §5.1). */
+/** GitHub's REST API, for the key's Test button (design §5.3). */
 public final class GitHubApi implements HostApi {
     private final Rest rest;
 

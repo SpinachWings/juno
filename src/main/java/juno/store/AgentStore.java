@@ -53,10 +53,6 @@ public final class AgentStore {
         write(home.agentDir(a.id), a);
     }
 
-    public synchronized void saveArchived(Agent a) {
-        write(home.archivedAgentDir(a.id), a);
-    }
-
     private static void write(Path dir, Agent a) {
         try {
             AtomicFiles.write(dir.resolve("agent.json"), Json.MAPPER.writeValueAsBytes(a));

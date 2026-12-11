@@ -29,7 +29,7 @@ public final class Validation {
         return errors;
     }
 
-    /** A GitLab key's second token (design §5.1). */
+    /** A GitLab key's second token (design §5.3). */
     public static List<String> gitToken(Key k, boolean tokenGiven, String envName) {
         List<String> errors = new ArrayList<>();
         if (envName != null && !envName.isBlank() && !ENV_NAME.matcher(envName.trim()).matches())

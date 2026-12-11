@@ -2,7 +2,7 @@ package juno.model;
 
 import java.util.Optional;
 
-/** The host's MCP server URL for a key (design §5.1 table). */
+/** The host's MCP server URL for a key (design §5.3 table). */
 public final class McpUrls {
     private McpUrls() {}
 

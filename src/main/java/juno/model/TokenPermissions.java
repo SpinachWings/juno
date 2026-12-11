@@ -1,6 +1,6 @@
 package juno.model;
 
-/** What a token needs to be allowed to do, per host kind (design §5.1), for the Keys tab. */
+/** What a token needs to be allowed to do, per host kind (design §5.3), for the Keys tab. */
 public final class TokenPermissions {
     private TokenPermissions() {}
 

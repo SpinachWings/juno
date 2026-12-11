@@ -84,7 +84,7 @@ public final class BoardLayout {
         hidden.put(id, r);
     }
 
-    /** Takes a pane off the board altogether (the agent was deleted). */
+    /** Takes a pane off the board altogether (the agent was archived). */
     public void remove(String id) {
         hidden.remove(id);
         int r = rowOf(id);

@@ -25,6 +25,17 @@ public final class FakeProvider implements Provider {
     @Override public Path configFolder() { return real.configFolder(); }
     @Override public VersionCheck checkVersion(String executable) { return new VersionCheck(true, "9.9.9", "fake"); }
 
+    private static List<String> java(String... args) {
+        List<String> c = new java.util.ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", System.getProperty("java.class.path"), FakeLogin.class.getName()));
+        c.addAll(List.of(args));
+        return c;
+    }
+
+    @Override public List<String> loginCommand(String executable) { return java(); }
+    @Override public List<String> logoutCommand(String executable) { return java("logout"); }
+    @Override public AuthStatus authStatus(String executable) { return new AuthStatus(true, true, "tester@example.com"); }
+
     @Override
     public List<String> commandLine(LaunchSpec spec) {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();

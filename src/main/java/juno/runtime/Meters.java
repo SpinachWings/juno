@@ -2,7 +2,7 @@ package juno.runtime;
 
 import java.util.Locale;
 
-/** Number formats for the context and usage meters (design §7.2, §7.4). */
+/** Number formats for the context and usage meters (design §7.2, §7.3). */
 public final class Meters {
     private Meters() {}
 

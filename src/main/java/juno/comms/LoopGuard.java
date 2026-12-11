@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The loop guard (design §4.4). Every agent carries the hop count of the agent-to-agent chain it is in: a message
+ * The loop guard (design §4.3). Every agent carries the hop count of the agent-to-agent chain it is in: a message
  * carries its sender's count plus one and gives it to the recipient, so a chain through several agents is counted as
  * one. A message beyond the hop limit is refused, and the pair is remembered as stopped. A message from the user to an
  * agent sets its count back to 0, and to 0 for every agent it was stopped with.

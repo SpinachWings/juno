@@ -97,13 +97,10 @@
 .scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-padding: 0; }
 .scroll-bar .increment-arrow, .scroll-bar .decrement-arrow { -fx-shape: ""; -fx-padding: 0; }
 
-.list-view, .table-view, .tree-view { -fx-background-color: -juno-panel; -fx-border-color: -juno-line; -fx-background-radius: 0; }
-.list-cell, .table-row-cell, .tree-cell { -fx-background-color: transparent; -fx-text-fill: -juno-text; }
-.list-cell:filled:selected, .table-row-cell:selected, .tree-cell:selected { -fx-background-color: -juno-line; -fx-text-fill: -juno-blue; }
-.list-cell:filled:hover, .table-row-cell:hover { -fx-background-color: -juno-raised; }
-.table-view .column-header, .table-view .filler { -fx-background-color: -juno-raised; -fx-border-color: -juno-line; -fx-size: 28px; }
-.table-view .column-header .label { -fx-text-fill: -juno-blue; -fx-font-weight: normal; }
-.table-view .table-cell { -fx-text-fill: -juno-text; }
+.list-view, .tree-view { -fx-background-color: -juno-panel; -fx-border-color: -juno-line; -fx-background-radius: 0; }
+.list-cell, .tree-cell { -fx-background-color: transparent; -fx-text-fill: -juno-text; }
+.list-cell:filled:selected, .tree-cell:selected { -fx-background-color: -juno-line; -fx-text-fill: -juno-blue; }
+.list-cell:filled:hover { -fx-background-color: -juno-raised; }
 
 .tab-pane > .tab-header-area > .tab-header-background { -fx-background-color: -juno-panel; }
 .tab-pane > .tab-header-area { -fx-padding: 0; }
@@ -164,8 +161,6 @@
 .autocomplete { -fx-background-color: -juno-raised; -fx-border-color: -juno-blue; }
 .autocomplete .list-cell { -fx-padding: 3 8 3 8; }
 .ac-name { -fx-text-fill: -juno-blue; }
-.swatch { -fx-min-width: 26; -fx-min-height: 26; -fx-pref-width: 26; -fx-pref-height: 26; -fx-border-color: -juno-line; -fx-padding: 0; }
-.swatch-selected { -fx-border-color: -juno-bright; -fx-border-width: 2; }
 
 /* Output, as Claude Code's terminal shows it: one rich text area; spans are .text nodes, line classes style paragraphs. */
 .output { -fx-background-color: -juno-bg; -fx-padding: 6 10 6 10; -fx-font-family: "Share Tech Mono", "Consolas", monospace; -fx-font-size: 13px; }

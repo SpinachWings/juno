@@ -17,8 +17,9 @@ public final class CommandRegistry {
     public record Command(String name, String usage, Scope scope, String description) {}
 
     private static final List<Command> COMMANDS = List.of(
-            new Command("cantalkto", "/cantalkto <name>", Scope.ANY_PANE,
-                    "Link this agent and <name> so they can message each other."),
+            new Command("cantalkto", "/cantalkto <name> [message]", Scope.ANY_PANE,
+                    "Link this agent and <name> so they can message each other; a message after the name is sent to "
+                            + "this agent with the news, e.g. what to work out together."),
             new Command("stoptalkingto", "/stoptalkingto <name>", Scope.ANY_PANE, "Close that link."),
             new Command("checkforcomments", "/checkforcomments", Scope.ANY_PANE,
                     "Go through the review comments on the PR/MR of the current branch, one decision at a time."),
@@ -27,6 +28,9 @@ public final class CommandRegistry {
             new Command("stop", "/stop", Scope.ANY_PANE, "Interrupt the current turn; the conversation is kept."),
             new Command("resume", "/resume", Scope.ANY_PANE,
                     "Continue an interrupted or failed agent, with a recap of what it had done."),
+            new Command("login", "/login", Scope.ANY_PANE,
+                    "Sign Claude Code in for every agent (a browser page; paste its code here if it shows one)."),
+            new Command("logout", "/logout", Scope.ANY_PANE, "Sign Claude Code out (every agent)."),
             new Command("new", "/new", Scope.ANY_PANE, "Start a new conversation (Claude Code's /clear)."),
             new Command("compact", "/compact", Scope.ANY_PANE, "Summarise the conversation to free context."),
             new Command("help", "/help", Scope.ANY_PANE, "The commands available here."),

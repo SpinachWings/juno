@@ -23,7 +23,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 
 /**
- * The PRs tab (design §7.11): the PRs/MRs agents opened through Juno, newest first, each with a link to the host.
+ * The PRs tab (design §9): the PRs/MRs agents opened through Juno, newest first, each with a link to the host.
  * An entry stays until you close it here; closing never touches the PR/MR itself.
  */
 public final class PrsView {

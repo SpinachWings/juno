@@ -6,8 +6,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Everything CLI-specific (design §10): command line, output → events, resume, MCP config, skills, hook install and
- * version check. The rest of Juno only sees {@link AgentEvent}s and {@link LaunchSpec}s.
+ * Everything CLI-specific (design §10): command line, output → events, resume, MCP config, skills and version
+ * check. The rest of Juno only sees {@link AgentEvent}s and {@link LaunchSpec}s.
  */
 public interface Provider {
     String id();
@@ -18,6 +18,24 @@ public interface Provider {
     /** Runs the executable's version command. */
     VersionCheck checkVersion(String executable);
 
+    /**
+     * The command that signs the CLI in without its interactive screen: it prints a link to open and may then read a
+     * code pasted back from the browser on its input (design §8, {@code /login}).
+     */
+    List<String> loginCommand(String executable);
+
+    /** The command that signs the CLI out. */
+    List<String> logoutCommand(String executable);
+
+    /** Whether the CLI is signed in, and as whom; runs its status command. */
+    AuthStatus authStatus(String executable);
+
+    /**
+     * {@code known} false when the status couldn't be read (an old CLI, or it failed); {@code who} is the account's
+     * email or the way it signs in, when it says.
+     */
+    record AuthStatus(boolean known, boolean loggedIn, String who) {}
+
     /** The full command line for one agent process (the executable first; wrapped for Windows where needed). */
     List<String> commandLine(LaunchSpec spec);
 
@@ -25,6 +43,21 @@ public interface Provider {
     Map<String, String> environment(LaunchSpec spec);
 
     List<String> environmentToRemove();
+
+    /**
+     * Drops from {@code env} what {@link #environmentToRemove} names (e.g. the variables of a Claude Code session Juno
+     * itself runs in). Agents, the login and the status check all start this way, so they see the same config folder.
+     */
+    default void cleanEnvironment(Map<String, String> env) {
+        for (String drop : environmentToRemove()) {
+            if (drop.endsWith("*")) {
+                String prefix = drop.substring(0, drop.length() - 1);
+                env.keySet().removeIf(k -> k.startsWith(prefix));
+            } else {
+                env.remove(drop);
+            }
+        }
+    }
 
     /** A parser for one process's output; it keeps state across lines. */
     StreamParser newParser();
@@ -40,7 +73,7 @@ public interface Provider {
 
     /**
      * MCP config file contents connecting the agent to Juno's server and, under their names, to the host MCP servers
-     * it may use (URLs of Juno's proxy, design §6.3; same token).
+     * it may use (URLs of Juno's proxy, design §6; same token).
      */
     String mcpConfig(String junoUrl, String token, Map<String, String> hostServers);
 
@@ -60,7 +93,7 @@ public interface Provider {
 
     /**
      * Everything one launch needs. Blank strings and nulls mean "CLI default" / "none". {@code gitEnvironment}: the git
-     * settings of design §5.1.1; a null value removes the variable.
+     * settings of design §5.3; a null value removes the variable.
      */
     /**
      * One agent process. {@code addDirs}: further folders it may work in. {@code strictMcp}: only the servers in

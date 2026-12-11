@@ -30,8 +30,8 @@ import java.util.regex.Pattern;
  * <p>Every tool of §4.4. The app decides who may call what ({@link Calls#refusal}); {@code tools/list} shows an agent
  * only the tools it may call, and a call it may not make is refused here, whatever its prompt says.
  *
- * <p>Also, under {@code /host/<server>}, the proxy to the host's MCP servers (§6.3), and {@code /git-credential} for the
- * per-process git credential helper (§5.1.1); the same tokens identify the agent.
+ * <p>Also, under {@code /host/<server>}, the proxy to the host's MCP servers (§6), and {@code /git-credential} for the
+ * per-process git credential helper (§5.3); the same tokens identify the agent.
  */
 public final class JunoMcpServer {
     /** What the server asks the app to do. Calls may block (the user answers in the pane). */
@@ -109,12 +109,12 @@ public final class JunoMcpServer {
         return "http://127.0.0.1:" + http.getAddress().getPort() + "/mcp";
     }
 
-    /** The proxy's base: a server's URL is this plus its name (design §6.3). */
+    /** The proxy's base: a server's URL is this plus its name (design §6). */
     public String hostBase() {
         return "http://127.0.0.1:" + http.getAddress().getPort() + "/host/";
     }
 
-    /** Where the git credential helper asks (design §5.1.1). */
+    /** Where the git credential helper asks (design §5.3). */
     public String credentialUrl() {
         return "http://127.0.0.1:" + http.getAddress().getPort() + "/git-credential";
     }

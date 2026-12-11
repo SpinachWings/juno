@@ -35,7 +35,7 @@ import javafx.stage.Window;
 import javafx.util.StringConverter;
 
 /**
- * Creating or editing an agent (design §7.10): name, colour, folders, model, effort and keys; for an existing agent
+ * Creating or editing an agent (design §7.5): name, colour, folders, model, effort and keys; for an existing agent
  * also its "always allow" rules and Archive. Juno has only colour, model, effort and rules. The key lists are read
  * again whenever settings are saved, so a key added in Settings meanwhile shows up at once.
  */
@@ -43,15 +43,16 @@ public final class AgentEditor {
     /** Model choices; any other model id can be typed. Blank = Claude Code's default. */
     static final List<String> MODELS = List.of("", "opus", "sonnet", "haiku", "fable");
     static final List<String> EFFORTS = List.of("", "low", "medium", "high", "xhigh", "max");
-    static final List<String> COLOURS = List.of("#6FD6FF", "#7CFFB2", "#FFD36F", "#FF8A6F", "#C39BFF", "#6F9BFF",
-            "#FF6FAE", "#B8F06F");
+    /** v2's palette: pre-filled in turn as agents are created, and offered first in the picker; any colour can be picked. */
+    static final List<String> COLOURS = List.of("#6FD6FF", "#FF4FD8", "#7CFFB2", "#FFD166", "#B69CFF", "#FF8A5C",
+            "#5CE1E6");
     private static final Key NO_KEY = new Key();
 
     private final AppContext ctx;
     private final Agent agent;
     private final Stage stage = new Stage();
     private final TextField name = new TextField();
-    private final HBox swatches = new HBox(6);
+    private final javafx.scene.control.ColorPicker colourPicker = new javafx.scene.control.ColorPicker();
     private final ListView<String> folders = new ListView<>();
     private final ComboBox<String> model = new ComboBox<>(FXCollections.observableArrayList(MODELS));
     private final ComboBox<String> effort = new ComboBox<>(FXCollections.observableArrayList(EFFORTS));
@@ -71,17 +72,20 @@ public final class AgentEditor {
 
         name.setPromptText("e.g. bob");
         colour = agent != null ? agent.colour : COLOURS.get(ctx.runtime.agents().size() % COLOURS.size());
-        for (String c : COLOURS) {
-            Button b = new Button();
-            b.getStyleClass().add("swatch");
-            b.setStyle("-fx-background-color: " + c + ";");
-            b.setOnAction(e -> pickColour(c));
-            b.setUserData(c);
-            swatches.getChildren().add(b);
+        for (String c : COLOURS) colourPicker.getCustomColors().add(javafx.scene.paint.Color.web(c));
+        try {
+            colourPicker.setValue(javafx.scene.paint.Color.web(colour));
+        } catch (IllegalArgumentException e) {
+            colourPicker.setValue(javafx.scene.paint.Color.web(COLOURS.get(0)));
         }
-        pickColour(colour);
+        colourPicker.valueProperty().addListener((o, a, c) -> { if (c != null) colour = hex(c); });
 
-        folders.setPrefHeight(110);
+        // As tall as its folders (one row when empty, up to five, then it scrolls).
+        folders.setFixedCellSize(26);
+        folders.prefHeightProperty().bind(javafx.beans.binding.Bindings.createDoubleBinding(
+                () -> Math.clamp(folders.getItems().size(), 1, 5) * 26 + 4.0, folders.getItems()));
+        folders.setMinHeight(Region.USE_PREF_SIZE);
+        folders.setMaxHeight(Region.USE_PREF_SIZE);
         folders.setCellFactory(v -> new ListCell<>() {
             { Ui.fit(this); }
             @Override protected void updateItem(String f, boolean empty) {
@@ -131,7 +135,7 @@ public final class AgentEditor {
         g.setVgap(10);
         int r = 0;
         if (!juno) g.addRow(r++, label("Name"), name);
-        g.addRow(r++, label("Colour"), swatches);
+        g.addRow(r++, label("Colour"), colourPicker);
         if (!juno) {
             VBox folderBox = new VBox(6, folders, new HBox(6, addFolder, removeFolder, first),
                     Ui.dim("The first is its working folder; the others it may also work in. None: a private empty folder."));
@@ -143,8 +147,8 @@ public final class AgentEditor {
             Button manage = Ui.button("Manage keys…", () -> SettingsWindow.show(ctx, stage, SettingsWindow.Page.KEYS));
             manage.setMinWidth(Region.USE_PREF_SIZE);
             g.addRow(r++, label("GitHub key"), github);
-            g.addRow(r++, label("GitLab key"), new HBox(6, gitlab, manage));
-            HBox.setHgrow(gitlab, Priority.ALWAYS);
+            g.addRow(r++, label("GitLab key"), gitlab);
+            g.add(manage, 1, r++);
             g.add(Ui.dim("Without a key the agent uses your own git setup, like Claude Code. With one, it reaches that host "
                     + "with the key only, and gets its MCP tools (for PRs and the PRs tab)."), 1, r++);
         }
@@ -179,7 +183,7 @@ public final class AgentEditor {
         buttons.setPadding(new Insets(10, 16, 14, 16));
         BorderPane root = new BorderPane(scroll);
         root.setBottom(buttons);
-        Scene scene = new Scene(root, 620, agent == null ? 600 : 680);
+        Scene scene = new Scene(root, 620, agent == null ? 520 : 600);
         Theme.apply(scene);
         stage.setScene(scene);
     }
@@ -231,12 +235,9 @@ public final class AgentEditor {
         };
     }
 
-    private void pickColour(String c) {
-        colour = c;
-        for (Node n : swatches.getChildren()) {
-            n.getStyleClass().remove("swatch-selected");
-            if (c.equalsIgnoreCase(String.valueOf(n.getUserData()))) n.getStyleClass().add("swatch-selected");
-        }
+    static String hex(javafx.scene.paint.Color c) {
+        return String.format("#%02X%02X%02X", Math.round(c.getRed() * 255), Math.round(c.getGreen() * 255),
+                Math.round(c.getBlue() * 255));
     }
 
     private void fillKeys() {

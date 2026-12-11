@@ -47,6 +47,17 @@ public final class PaneCommands {
     public Outcome handle(Agent a, String input) {
         String text = input.strip();
         if (text.isEmpty()) return new Outcome.Said("", "dim");
+        if (runtime.loginRunningIn(a)) {
+            // While /login runs here, what is typed is the code from the browser: for Claude Code, not the agent.
+            if (text.equalsIgnoreCase("/stop")) {
+                runtime.cancelLogin();
+                return new Outcome.Said("", "dim");
+            }
+            if (!text.startsWith("/")) {
+                runtime.loginInput(text);
+                return new Outcome.Said("", "dim");
+            }
+        }
         if (!text.startsWith("/")) return send(a, text);
         Parsed c = parse(text);
         boolean juno = Orchestration.isJuno(a);
@@ -54,12 +65,24 @@ public final class PaneCommands {
         switch (c.name()) {
             case "stop" -> { return said(runtime.stop(a), "Stopping " + a.name + "…"); }
             case "resume" -> { return said(runtime.resume(a), null); }
+            case "login" -> { return said(runtime.login(a), null); }
+            case "logout" -> {
+                runtime.logout(a);
+                return new Outcome.Said("Signing Claude Code out…", "dim");
+            }
             case "new" -> { return said(runtime.newConversation(a), "New conversation from the next message."); }
             case "compact" -> { return said(runtime.compact(a), null); }
             case "help" -> { return new Outcome.Help(available(a)); }
-            case "cantalkto", "stoptalkingto" -> {
-                if (args.isBlank()) return new Outcome.Said("Usage: /" + c.name() + " <name>", "warn");
-                return said(runtime.orchestration().linkByUser(a, args, c.name().equals("cantalkto")), null);
+            case "cantalkto" -> {
+                if (args.isBlank()) return new Outcome.Said("Usage: /cantalkto <name> [message]", "warn");
+                String[] p = nameAndRest(args);
+                String err = runtime.orchestration().linkByUser(a, p[0], true);
+                if (err != null || p[1].isBlank()) return said(err, null);
+                return send(a, p[1]); // the link notice rides along with it
+            }
+            case "stoptalkingto" -> {
+                if (args.isBlank()) return new Outcome.Said("Usage: /stoptalkingto <name>", "warn");
+                return said(runtime.orchestration().linkByUser(a, args, false), null);
             }
             case "checkforcomments", "checkformergeconflicts" -> {
                 if (juno) return new Outcome.Said("/" + c.name() + " is for agents working on a branch, not Juno.", "warn");
@@ -67,10 +90,8 @@ public final class PaneCommands {
             }
             case "assign" -> {
                 if (!juno) return new Outcome.Said("/assign works only in Juno's pane.", "warn");
-                String[] parts = args.split("\s+", 2);
-                if (parts[0].isBlank() || parts.length < 2 || parts[1].isBlank()) {
-                    return new Outcome.Said("Usage: /assign <name> <task>", "warn");
-                }
+                String[] parts = splitName(args);
+                if (parts == null) return new Outcome.Said("Usage: /assign <name> <task>", "warn");
                 return said(runtime.orchestration().assignByUser(parts[0], parts[1]), null);
             }
             case "report" -> {
@@ -80,6 +101,34 @@ public final class PaneCommands {
             }
             default -> { return send(a, text); } // Claude Code's own: custom commands, skills
         }
+    }
+
+    /**
+     * {@code <name> <task>}: the longest agent name the text starts with (names may have spaces), else its first word.
+     * Null when there is no task after the name.
+     */
+    String[] splitName(String args) {
+        String lower = args.toLowerCase(Locale.ROOT);
+        String best = null;
+        for (Agent x : runtime.agents()) {
+            String n = x.name.toLowerCase(Locale.ROOT);
+            if (lower.strip().equals(n)) return null; // a name, no task
+            if (lower.startsWith(n) && lower.length() > n.length() && Character.isWhitespace(lower.charAt(n.length()))
+                    && (best == null || n.length() > best.length())) best = n;
+        }
+        String[] parts = best != null
+                ? new String[] {args.substring(0, best.length()), args.substring(best.length()).strip()}
+                : args.split("\\s+", 2);
+        if (parts.length < 2 || parts[0].isBlank() || parts[1].isBlank()) return null;
+        return parts;
+    }
+
+    /** {@code <name> [message]}: the longest agent name the text starts with (or all of it), and what follows. */
+    String[] nameAndRest(String args) {
+        String lower = args.toLowerCase(Locale.ROOT).strip();
+        for (Agent x : runtime.agents()) if (lower.equals(x.name.toLowerCase(Locale.ROOT))) return new String[] {args.strip(), ""};
+        String[] p = splitName(args);
+        return p != null ? p : new String[] {args.strip(), ""};
     }
 
     private Outcome send(Agent a, String text) {

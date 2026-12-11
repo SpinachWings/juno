@@ -50,9 +50,7 @@ import java.util.function.Supplier;
  */
 public final class AgentRuntime implements JunoMcpServer.Calls {
     static final long STOP_GRACE_MS = 10_000L;
-    /** An idle agent's process is closed after this long; its next message resumes the conversation (fixed). */
-    static final long IDLE_PROCESS_MS = 10 * 60_000L;
-    /** Tools Juno never gets: she routes work, she doesn't do it (design §6). */
+    /** Tools Juno never gets: she routes work, she doesn't do it (design §10). */
     static final List<String> JUNO_DISALLOWED = List.of("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit");
 
     public interface Listener {
@@ -89,6 +87,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
     private final Orchestration orchestration;
     private final HostAccess host;
     private final PrStore prs;
+    private final Login login;
     private final Map<String, LiveAgent> live = new ConcurrentHashMap<>();
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final Map<String, Provider.VersionCheck> versions = new ConcurrentHashMap<>();
@@ -114,6 +113,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         this.orchestration = new Orchestration(this, new juno.comms.CommsStore(home.commsFile()));
         this.host = new HostAccess(this, tokens);
         this.prs = new PrStore(home.prsFile());
+        this.login = new Login(this, provider, () -> this.settings.get().effectiveClaudePath());
     }
 
     // ---------------------------------------------------------------- lifecycle
@@ -158,6 +158,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
 
     /** Ends every process; agents in the middle of a turn show as interrupted on the next start. */
     public void shutdown() {
+        login.cancel();
         closed = true;
         for (LiveAgent l : live.values()) {
             if (l.process != null) l.process.kill();
@@ -178,6 +179,10 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
 
     public void addListener(Listener l) {
         listeners.add(l);
+    }
+
+    public void removeListener(Listener l) {
+        listeners.remove(l);
     }
 
     /** Every agent but Juno, oldest first. */
@@ -203,7 +208,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         return host;
     }
 
-    /** The agent's live state, or null once it has been deleted. */
+    /** The agent's live state, or null once it has been archived. */
     public LiveAgent live(String agentId) {
         return live.get(agentId);
     }
@@ -228,7 +233,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
 
     // ---------------------------------------------------------------- creating and editing
 
-    /** What an agent is set up with (design §7.10). */
+    /** What an agent is set up with (design §7.5). */
     public record AgentSetup(String name, String colour, List<String> folders, String model, String effort,
                              String githubKeyId, String gitlabKeyId) {}
 
@@ -384,7 +389,8 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
     /** What a launch depends on: a change restarts the process at the next message. */
     private String launchFingerprint(Agent a) {
         return String.join("|", a.folders) + "|" + a.model + "|" + a.effort + "|" + a.githubKeyId + "|" + a.gitlabKeyId
-                + "|" + settings.get().effectiveClaudePath() + "|" + settings.get().skillPacks.size();
+                + "|" + settings.get().effectiveClaudePath() + "|"
+                + String.join(",", settings.get().skillPacks.stream().map(p -> p.id).toList());
     }
 
     /** Whether the next message restarts the process to apply changed settings. */
@@ -402,7 +408,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         return out;
     }
 
-    /** A PR/MR was opened through the host proxy: it goes into the PRs tab until the user closes it (design §7.11). */
+    /** A PR/MR was opened through the host proxy: it goes into the PRs tab until the user closes it (design §9). */
     void prOpened(LiveAgent l, Key.Kind kind, JsonNode sent, JsonNode result) {
         PullRequestEntry e = PullRequestEntry.fromOpen(kind, sent, result, l.agent);
         prs.add(e);
@@ -439,8 +445,9 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             l.lastActivity = System.currentTimeMillis();
             switch (e) {
                 case AgentEvent.SessionStarted s -> {
-                    if (!s.sessionId().equals(a.sessionId)) {
+                    if (!s.sessionId().equals(a.sessionId) || !a.sessions.contains(s.sessionId())) {
                         a.sessionId = s.sessionId();
+                        if (!a.sessions.contains(a.sessionId)) a.sessions.add(a.sessionId);
                         store.save(a);
                     }
                     return; // not shown
@@ -499,7 +506,55 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         listeners.forEach(x -> x.changed(l.agent));
     }
 
-    /** Claude Code ended the turn: Done (or Failed, or Idle when you stopped it). */
+    // ---------------------------------------------------------------- signing Claude Code in
+
+    /** {@code /login} in {@code a}'s pane; an error to show, or null. */
+    public String login(Agent a) {
+        return login.start(a);
+    }
+
+    /** Whether a login runs in {@code a}'s pane: what is typed there is its code, not a message. */
+    public boolean loginRunningIn(Agent a) {
+        return login.runningIn(a);
+    }
+
+    public void loginInput(String code) {
+        login.input(code);
+    }
+
+    public void cancelLogin() {
+        login.cancel();
+    }
+
+    /** {@code /logout}: signs Claude Code out off the UI thread; the outcome shows in {@code a}'s pane. */
+    public void logout(Agent a) {
+        Thread t = new Thread(() -> {
+            String said = login.logout();
+            say(a, said, said.startsWith("Signed") ? "warn" : "bad");
+        }, "juno-logout");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Whether Claude Code is signed in, and as whom (Settings → Claude Code). Runs a process: not on the UI thread. */
+    public Provider.AuthStatus authStatus() {
+        return provider.authStatus(settings.get().effectiveClaudePath());
+    }
+
+    /** Claude Code's error says its login is gone (expired, revoked, or never made in that config folder). */
+    static boolean loginExpired(String error) {
+        String e = error.toLowerCase(java.util.Locale.ROOT);
+        return e.contains("authenticate") || e.contains("oauth") || e.contains("/login") || e.contains("not logged in")
+                || e.contains("invalid api key");
+    }
+
+    /** What to do about it: log in again, in the config folder the agents use. */
+    String loginHint() {
+        return "Claude Code isn't signed in for agents (config folder: " + provider.configFolder() + "): /login signs "
+                + "it in from here.";
+    }
+
+    /** Claude Code ended the turn: Done (or Failed, or Interrupted when you stopped it). */
     private void closeTurn(LiveAgent l, AgentEvent.Result r) {
         Agent a = l.agent;
         if (!a.turnOpen && r != null) return;
@@ -512,7 +567,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         } else if (r != null && r.error()) {
             String why = r.text() == null || r.text().isBlank() ? "The turn failed (" + r.kind() + ")."
                     : AgentPrompts.oneLine(r.text());
-            notice(l, why + " /resume tries again.", "bad");
+            notice(l, why + (loginExpired(why) ? " " + loginHint() : "") + " /resume tries again.", "bad");
             a.interruptReason = why;
             setStatus(l, Status.FAILED, why);
         } else {
@@ -613,7 +668,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         return null;
     }
 
-    // ---------------------------------------------------------------- permissions (design §7.5)
+    // ---------------------------------------------------------------- permissions (design §7.4)
 
     @Override
     public ObjectNode requestPermission(String agentId, String tool, JsonNode input, String toolUseId) {
@@ -712,7 +767,6 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         LiveAgent l = live.get(a.id);
         if (l == null) return null;
         if (Orchestration.isJuno(a)) return "Juno can't be archived.";
-        orchestration.deleted(a);
         cancelPermissions(l, "the agent was archived");
         if (l.process != null) {
             AgentProcess p = l.process;
@@ -735,6 +789,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             return "Couldn't archive " + a.name + ": " + e.getMessage();
         }
         live.remove(a.id);
+        orchestration.leftBoard(a);
         listeners.forEach(Listener::agentsChanged);
         listeners.forEach(Listener::archiveChanged);
         return null;
@@ -768,15 +823,17 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
     }
 
     /**
-     * Deletes an archived agent for good: everything Juno kept for it, and, if {@code transcripts}, Claude Code's own
-     * transcript of its last conversation. Its folders are untouched. Null if done.
+     * Deletes an archived agent for good: everything Juno kept for it, and Claude Code's own transcripts of every
+     * conversation it had. Its folders are untouched. Null if done.
      */
-    public synchronized String deleteArchived(String id, boolean transcripts) {
+    public synchronized String deleteArchived(String id) {
         Agent a = archived().stream().filter(x -> x.id.equals(id)).findFirst().orElse(null);
         if (a == null) return null;
         try {
-            if (transcripts && a.sessionId != null) {
-                for (Path t : transcripts(a.sessionId)) {
+            java.util.Set<String> ids = new java.util.LinkedHashSet<>(a.sessions);
+            if (a.sessionId != null) ids.add(a.sessionId);
+            for (String session : ids) {
+                for (Path t : transcripts(session)) {
                     if (Files.isDirectory(t)) deleteTree(t);
                     else Files.deleteIfExists(t);
                 }
@@ -830,7 +887,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             synchronized (this) {
                 for (LiveAgent l : live.values()) {
                     if (l.running() && !l.agent.turnOpen && l.pendingPermissions().isEmpty()
-                            && now - l.lastActivity > IDLE_PROCESS_MS) {
+                            && now - l.lastActivity > settings.get().idleMillis()) {
                         stopProcess(l); // the next message resumes the conversation
                     }
                 }
@@ -926,7 +983,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         }
     }
 
-    /** The agent's folders, first = working folder; a private one under {@code ~/.juno} when it has none (design §7.7). */
+    /** The agent's folders, first = working folder; a private one under {@code ~/.juno} when it has none (design §3). */
     public List<Path> folders(Agent a) {
         List<Path> out = new ArrayList<>();
         for (String f : a.folders) {
@@ -998,8 +1055,17 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         return host.gitCredential(agentId, request);
     }
 
-    /** A notice for the agent, sent with its next message; it never starts a turn by itself. */
+    /**
+     * A notice for the agent (a link change, the loop guard): into its running turn at once when it is working, as a
+     * message typed mid-turn would be; otherwise with its next message. It never starts a turn by itself.
+     */
     synchronized void notify(Agent a, String text) {
+        LiveAgent l = live.get(a.id);
+        if (l != null && a.turnOpen && l.running()) {
+            record(l, new AgentEvent.UserText(text, "notice"));
+            l.process.send(provider.userMessage(text));
+            return;
+        }
         a.notices.add(text);
         store.save(a);
     }
