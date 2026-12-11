@@ -59,7 +59,8 @@ detail.
 - **Folders:** add any folders (notes, a project, your dev directory). Cut, copy, paste and drag files, also between
   the listed folders, undo with Ctrl+Z
   (deleted files go to your system trash when Juno closes), Ctrl+click a name to jump to its declaration, see lines
-  changed since the last commit, switch between git worktrees, zoom with Ctrl + / Ctrl −.
+  changed since the last commit, switch between git worktrees, zoom with Ctrl + / Ctrl −. In a file: cut, copy and
+  paste by keys or right-click, and undo that steps through your edits only.
 - **Keys:** a GitHub or GitLab token per key, kept in your OS keyring. Give one to an agent and it uses that account
   for git and PRs; without one it uses your own git setup, like Claude Code.
 - **Skills:** skill packs in Settings → Skills go to every agent but Juno; the superpowers pack is bundled.

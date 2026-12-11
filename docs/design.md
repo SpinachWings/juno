@@ -251,7 +251,7 @@ these keys to the list's popup rather than the input, so the list answers them t
   update the list: it shows as missing until removed or re-added.
 - **Undo / redo** (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z; also in the right-click menu, which names the step): new, rename,
   delete, cut and paste, copy and paste (several pasted files are one step), drag and drop, and changes to the list
-  (add, remove, reorder, worktree switch). Text inside an open file has the editor's own undo. The history lasts while
+  (add, remove, reorder, worktree switch). Text inside an open file has the editor's own undo (below). The history lasts while
   Juno is open (up to 200 steps). An undo that would overwrite something, or whose item changed on disk since, is
   refused with a message and stays to try again.
 - **Delete** moves the item into `~/.juno/trash/<run>/` (a rename on the same drive, a copy then delete across
@@ -263,6 +263,12 @@ these keys to the list's popup rather than the input, so the list answers them t
   Ctrl+wheel for the text size (remembered). Markdown files are formatted (headings, emphasis, code, quotes, lists,
   links). A margin marks lines added (green) or changed (blue) since the last commit, and where lines were deleted
   (red). A file changed on disk is never overwritten unasked.
+- **Editing a file:** Ctrl+X / Ctrl+C / Ctrl+V, and a right-click menu: Cut and Copy on a selection (right-clicking
+  on it keeps it), Paste anywhere (right-clicking elsewhere puts the caret there first), Select all. The clipboard
+  holds plain text (RichTextFX's own styled copy can't be read back on current JavaFX, so its paste did nothing).
+  The editor's undo and redo (Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z) step through text edits only (typing, cut, paste,
+  delete), never caret moves, the Markdown styling or the Ctrl-hover underline, and stop at the file as it was
+  opened or reloaded from disk.
 - **Ctrl+click** a name (class, method, function) to go to its declaration, as in IntelliJ: hovering with Ctrl
   underlines it; the declaration is found by scanning the source files of the listed folder (skipping dot folders,
   `node_modules`, `target`, `build`…); one hit opens it at the line, several give a menu.
@@ -333,7 +339,9 @@ with its own folder as the restore location); the real window for the board, the
 settings pages, the Archived tab (archive, restore) and the Folders view (several folders, separators, reorder,
 collapse, text size, git margin, the worktree switcher, Ctrl+click, cut, copy and paste, undo and redo, an agent
 beside the files, change-on-disk conflicts, and a listed folder inside another: refresh keeps its own selection, and
-a cut and paste inside the outer one keeps a tab opened from the inner one).
+a cut and paste inside the outer one keeps a tab opened from the inner one); the file editor with real key presses
+and clicks (Ctrl+X/C/V, the right-click menu, undo and redo of typing, cut, paste and Delete only, nothing to undo
+right after opening).
 
 **Still to verify:**
 - v3 agents against the real Claude Code (the scratch config's login had expired at the time of writing).

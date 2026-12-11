@@ -15,10 +15,19 @@ import java.util.regex.Pattern;
 import javafx.animation.PauseTransition;
 import javafx.geometry.Insets;
 import javafx.scene.Cursor;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.IndexRange;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.Tab;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyCodeCombination;
+import javafx.scene.input.KeyCombination;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -28,6 +37,7 @@ import javafx.util.Duration;
 import org.fxmisc.flowless.VirtualizedScrollPane;
 import org.fxmisc.richtext.StyleClassedTextArea;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
+import org.fxmisc.richtext.util.UndoUtils;
 
 /**
  * One open file (design §9): a text editor with a scrollbar, Markdown formatting, a margin that marks the lines changed
@@ -53,7 +63,7 @@ final class FileTab extends Tab {
     private final Opener opener;
     private final Runnable onTitle;
     private String path;
-    private final StyleClassedTextArea editor = new StyleClassedTextArea();
+    private final StyleClassedTextArea editor = new PlainClipboardArea();
     private final VirtualizedScrollPane<StyleClassedTextArea> editorScroll = new VirtualizedScrollPane<>(editor);
     private final HBox banner = new HBox(10);
     private final Label bannerText = new Label();
@@ -75,6 +85,19 @@ final class FileTab extends Tab {
         editor.getStyleClass().add("editor");
         editorScroll.getStyleClass().add("editor-scroll");
         editor.setParagraphGraphicFactory(this::margin);
+        // Undo and redo follow the text only: the Markdown styling and the Ctrl-hover underline are style changes,
+        // and RichTextFX's default undo would step through them (moving the caret back to each).
+        editor.setUndoManager(UndoUtils.plainTextUndoManager(editor));
+        editor.setContextMenu(contextMenu());
+        editor.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> {
+            if (e.getButton() != MouseButton.SECONDARY) return;
+            // Right-click on the selection keeps it (for Cut and Copy); elsewhere it puts the caret there (for Paste).
+            int at = editor.hit(e.getX(), e.getY()).getInsertionIndex();
+            IndexRange sel = editor.getSelection();
+            if (sel.getLength() == 0 || at < sel.getStart() || at > sel.getEnd()) editor.moveTo(at);
+            editor.requestFocus();
+            e.consume();
+        });
         editor.textProperty().addListener((o, a, b) -> {
             if (loading) return;
             dirty = true;
@@ -182,6 +205,7 @@ final class FileTab extends Tab {
         }
         loading = true;
         editor.replaceText(text);
+        editor.getUndoManager().forgetHistory(); // the file as read is where undo stops
         loading = false;
         knownModified = notes.modified(path);
         dirty = false;
@@ -264,6 +288,61 @@ final class FileTab extends Tab {
         bannerText.setText(text);
         banner.setVisible(true);
         banner.setManaged(true);
+    }
+
+    // ---------------------------------------------------------------- clipboard
+
+    /**
+     * Cut, Copy and Paste as plain text. RichTextFX's own put a styled copy on the clipboard too, and reading that back
+     * fails on current JavaFX (a ByteBuffer where it expects a byte[]), so Ctrl+V pasted nothing.
+     */
+    private static final class PlainClipboardArea extends StyleClassedTextArea {
+        @Override
+        public void copy() {
+            String text = getSelectedText();
+            if (text.isEmpty()) return;
+            ClipboardContent c = new ClipboardContent();
+            c.putString(text);
+            Clipboard.getSystemClipboard().setContent(c);
+        }
+
+        @Override
+        public void cut() {
+            if (getSelection().getLength() == 0) return;
+            copy();
+            replaceSelection("");
+        }
+
+        @Override
+        public void paste() {
+            String text = Clipboard.getSystemClipboard().getString();
+            if (text == null || text.isEmpty()) return;
+            replaceSelection(text.replace("\r\n", "\n").replace('\r', '\n'));
+        }
+    }
+
+    /** Right-click: Cut and Copy on a selection, Paste anywhere, then Select all. */
+    private ContextMenu contextMenu() {
+        MenuItem cut = new MenuItem("Cut");
+        cut.setOnAction(e -> editor.cut());
+        cut.setAccelerator(new KeyCodeCombination(KeyCode.X, KeyCombination.SHORTCUT_DOWN));
+        MenuItem copy = new MenuItem("Copy");
+        copy.setOnAction(e -> editor.copy());
+        copy.setAccelerator(new KeyCodeCombination(KeyCode.C, KeyCombination.SHORTCUT_DOWN));
+        MenuItem paste = new MenuItem("Paste");
+        paste.setOnAction(e -> editor.paste());
+        paste.setAccelerator(new KeyCodeCombination(KeyCode.V, KeyCombination.SHORTCUT_DOWN));
+        MenuItem all = new MenuItem("Select all");
+        all.setOnAction(e -> editor.selectAll());
+        all.setAccelerator(new KeyCodeCombination(KeyCode.A, KeyCombination.SHORTCUT_DOWN));
+        ContextMenu menu = new ContextMenu(cut, copy, paste, new SeparatorMenuItem(), all);
+        menu.setOnShowing(e -> {
+            boolean none = editor.getSelection().getLength() == 0;
+            cut.setDisable(none);
+            copy.setDisable(none);
+            paste.setDisable(!Clipboard.getSystemClipboard().hasString());
+        });
+        return menu;
     }
 
     // ---------------------------------------------------------------- git margin

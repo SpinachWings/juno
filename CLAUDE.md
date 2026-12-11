@@ -102,7 +102,9 @@ $env:JUNO_HOME = "$env:TEMP\juno-scratch"; mvn javafx:run
 
 ## Checking things (notes for Claude)
 - Real window checks: `juno.ui.ScreenshotTool <output dir>` (board, output, agent editor, Archived tab, settings pages)
-  and `juno.ui.FoldersScreens <scratch dir> <output dir>` (the Folders view, including cut, undo and nested listed folders), run with
+  and `juno.ui.FoldersScreens <scratch dir> <output dir>` (the Folders view, including cut, undo and nested listed folders), and
+  `juno.ui.EditorChecks <scratch dir>` (the file editor with real key presses and clicks through JavaFX's Robot:
+  clipboard, right-click menu, undo; it uses the system clipboard and needs the window in front), run with
   `java -cp "target/classes;target/test-classes;<mvn dependency:build-classpath>"`; each writes a PNG per step.
   Real-CLI checks: `juno.runtime.LiveCheck <scratch dir> [claude path]`, haiku at low effort, with a scratch
   `JUNO_HOME` and a scratch `CLAUDE_CONFIG_DIR` (the user logs in there once with `claude` and `/login`; never copy

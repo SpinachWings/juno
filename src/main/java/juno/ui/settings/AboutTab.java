@@ -106,6 +106,8 @@ public final class AboutTab extends ScrollPane {
                 + "to your system trash when Juno closes.");
         bullet("Files open in tabs and save themselves. Ctrl + and Ctrl - change the text size, Ctrl 0 resets it. "
                 + "Markdown is formatted; lines changed since the last commit are marked in the margin.");
+        bullet("In a file, Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste, also from the right-click menu. Ctrl+Z and "
+                + "Ctrl+Y undo and redo your edits to the text (moving the cursor isn't a step).");
         bullet("Ctrl+click a name (a class, method or function) to jump to where it's declared, as in IntelliJ.");
         bullet("A folder with several git worktrees shows ⑂: click it to switch the folder to another worktree.");
         bullet("One agent's pane can sit beside your files: pick it top right.");
