@@ -211,6 +211,28 @@ class RuntimeTest {
     }
 
     @Test
+    void aBrokenRuleIsDroppedAndRulesReachClaudeCodeInAFile() throws Exception {
+        JunoHome home = new JunoHome(dir.resolve("home"));
+        Agent a = new Agent();
+        a.id = "a1";
+        a.name = "bob";
+        a.conversationId = "c1";
+        a.rules.add(new Agent.AgentRule("Bash(ls:*)", ""));
+        a.rules.add(new Agent.AgentRule("Bash(CHROME_BIN=\"/c/Program:*)", ""));
+        a.rules.add(new Agent.AgentRule("Bash(\"C:/Program Files/x.exe\":*)", ""));
+        new AgentStore(home).save(a);
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent back = t.rt.agents().get(0);
+            assertEquals(List.of("Bash(ls:*)", "Bash(\"C:/Program Files/x.exe\":*)"), back.rules.stream().map(r -> r.rule).toList());
+            t.rt.send(back, "hi", "user");
+            waitUntil(() -> back.status == Agent.Status.DONE);
+            var allow = juno.store.Json.MAPPER.readTree(java.nio.file.Files.readString(
+                    t.home.agentRunDir("a1").resolve("permissions.json"))).path("permissions").path("allow");
+            assertTrue(allow.toString().contains("\"Bash(\\\"C:/Program Files/x.exe\\\":*)\""), allow.toString());
+        }
+    }
+
+    @Test
     void aMissingClaudeCodeFails() throws Exception {
         JunoHome home = new JunoHome(dir.resolve("home"));
         juno.model.Settings settings = new juno.model.Settings();

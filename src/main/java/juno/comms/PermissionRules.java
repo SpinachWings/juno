@@ -59,7 +59,7 @@ public final class PermissionRules {
         boolean sameTool = name.equals(tool) || (name.equals("Edit") && EDIT_TOOLS.contains(tool));
         if (!sameTool) return false;
         if (arg == null || arg.isBlank() || arg.equals("*")) return true;
-        if (tool.equals("Bash")) return commandMatches(arg, commandPart == null ? "" : commandPart);
+        if (tool.equals("Bash")) return commandMatches(arg, withoutAssignments(commandPart == null ? "" : commandPart));
         if (FILE_TOOLS.contains(tool)) {
             String file = filePath(input);
             return file != null && pathMatches(arg, file, folder);
@@ -285,9 +285,34 @@ public final class PermissionRules {
         return new Proposal(tool, "any use of " + tool);
     }
 
+    /**
+     * A rule older versions saved from a command with a variable set in front ({@code Bash(CHROME_BIN="/c/Program:*)}):
+     * cut off mid-value, it never matches anything. Dropped when the agent loads.
+     */
+    public static boolean broken(String rule) {
+        Matcher m = RULE.matcher(rule.strip());
+        if (!m.matches() || !"Bash".equals(m.group(1)) || m.group(2) == null) return false;
+        return m.group(2).strip().matches("^[A-Za-z_][A-Za-z0-9_]*=.*");
+    }
+
+    /** Leading {@code NAME=value} settings (quoted values too): {@code CHROME_BIN="/c/Program Files/x" npx ng test}. */
+    private static final Pattern ASSIGNMENT =
+            Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*=(\"[^\"]*\"|'[^']*'|[^\\s\"']*)\\s+");
+
+    /** The command without the variables set in front of it: rules are about the program run. */
+    static String withoutAssignments(String part) {
+        String s = part.strip();
+        for (Matcher m = ASSIGNMENT.matcher(s); m.find(); m = ASSIGNMENT.matcher(s)) s = s.substring(m.end());
+        return s;
+    }
+
     /** The program and, for programs with subcommands, the subcommand ({@code npm install}, {@code ls}). */
     private static String bashPrefix(String part) {
-        String[] words = part.strip().split("\\s+");
+        String s = withoutAssignments(part);
+        // A quoted program ("C:/Program Files/x.exe" run) is one word, quotes and all, as the command has it.
+        Matcher q = Pattern.compile("^(\"[^\"]*\"|'[^']*')(\\s|$)").matcher(s);
+        if (q.find()) return q.group(1);
+        String[] words = s.split("\\s+");
         String prefix = words.length == 0 ? "" : words[0];
         // The first word counts when it's a subcommand (npm install, git commit), not an argument (touch a.txt).
         if (words.length > 1 && words[1].matches("[a-z][a-z0-9:-]*") && SUBCOMMAND_PROGRAMS.contains(

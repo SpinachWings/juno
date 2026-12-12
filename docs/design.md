@@ -207,6 +207,10 @@ in its editor with Remove, and passed as allowed tools at its next start), or **
   not to carry on meanwhile (`agent.md`; `juno.md` for Juno); asked in plain text, they should end the turn there.
   Why agents seemed to carry on after asking: a question in plain text doesn't end a turn, so the model (or its
   sub-agents, which can't use `AskUserQuestion`) could go on calling tools.
+- Variables set in front of a command aren't the command: `CHROME_BIN="/c/Program Files/…" npx ng test` proposes
+  `Bash(npx ng:*)`, and Juno's own check matches it the same way (Claude Code itself may still ask, and then the rule
+  answers). A quoted program (`"C:/Program Files/x.exe" run`) is one word, quotes kept. Rules older versions saved
+  from such commands (`Bash(NAME=…`) never matched anything; they're dropped on load.
 - Saving never adds a rule the agent already has (duplicates saved before are dropped on load), and other requests
   waiting at the same moment (parallel tools, sub-agents) that the new rules cover are allowed at once.
 
@@ -333,12 +337,18 @@ these keys to the list's popup rather than the input, so the list answers them t
 - Juno runs `claude -p --input-format stream-json --output-format stream-json --verbose --forward-subagent-text` per
   agent, writes messages to stdin and parses events from stdout (the protocol of Anthropic's Agent SDKs). On Windows,
   npm-installed CLIs go through `cmd.exe /c`.
-- Per launch: `--model`, `--effort` (when set), `--add-dir` for every folder after the first, `--allowedTools` (Juno's
-  tools the agent may call, the host's read-only tools, the agent's always-allowed rules), `--append-system-prompt-file`
+- Per launch: `--model`, `--effort` (when set), `--add-dir` for every folder after the first, `--settings <run>/permissions.json`
+  (`permissions.allow`: Juno's tools the agent may call, the host's read-only tools, the agent's always-allowed rules;
+  `permissions.deny`: Juno's refused tools), `--append-system-prompt-file`
   (§11), `--mcp-config` (Juno's server and the host proxy), `--permission-prompt-tool`, `--plugin-dir` (skill packs),
   `--chrome` (Claude in Chrome), `--resume <session>`; environment `JUNO_AGENT_ID` and the git settings of §5.3.
   Agents also get your own MCP servers; **Juno** gets `--strict-mcp-config`, no skills, no Chrome, no host servers, and
-  `Bash`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit` disallowed.
+  `Bash`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit` denied (checked: denied tools leave the tool list).
+- **Rules go in a file, never on the command line.** They used to be one `--allowedTools` argument. Java on Windows
+  doesn't escape a `"` inside an argument, so a rule with a quote in it (`Bash(CHROME_BIN="/c/Program:*)`) merged every
+  later argument into it: the agent started with no `--mcp-config`, `--permission-prompt-tool`, `--chrome` or
+  `--resume`, so a new conversation with no Juno, where everything needing approval was refused ("This command requires
+  approval") with no card.
 - **Version check:** a minimum Claude Code version (2.1.314, the one the flags were verified with); missing or older →
   a clear message, a banner in the main window, and agents fail to start with the same message.
 - A `Provider` interface holds everything CLI-specific, so another CLI could be added.
@@ -399,13 +409,16 @@ Unit tests: rules proposed for every part of a compound command (cd, pipes, here
 subshells), no duplicate rules, one "always allow" answering other waiting requests, `/activate`, hiding Juno,
 commands with or without a space, and questions (answers in the SDK's shape, typed answers, Skip, rules never
 answering). The question card in the real window (choices clicked, Answer sent the right answers back); the file
-tab's tooltip showing its path.
+tab's tooltip showing its path. Rules passed in a settings file (a quoted rule stays one value; the real CLI drops denied
+tools from its list); variables in front of a command.
 
 **Still to verify:**
 - v3 agents against the real Claude Code (the scratch config's login had expired at the time of writing).
   Including: that `AskUserQuestion` reaches `--permission-prompt-tool` in `-p` mode and takes the answers as the SDK
   documents (the SDK's `canUseTool` gets it; the prompt tool is expected to behave the same), and that agents follow
-  the prompt and stop at their question; and that "always allow" stops repeat prompts with real commands.
+  the prompt and stop at their question; and that "always allow" stops repeat prompts with real commands, with the
+  rules now in a `--settings` file (that the CLI reads the file and applies `deny` was checked; `allow` needs a
+  signed-in run).
 - `/login` signing in for real (the browser page, its code pasted in a pane). Checked so far: what `claude auth login`
   prints and that it waits for a code, and `claude auth status --json` on a config folder that isn't signed in.
 - The PR commands' new steps (remote check, `gh` / `glab`, asking for the link or the branch) against a real host.

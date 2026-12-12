@@ -95,17 +95,24 @@ class ClaudeStreamParserTest {
     void commandLineHasEveryFlag() {
         ClaudeCodeProvider cc = new ClaudeCodeProvider(dir.resolve("claude"));
         Provider.LaunchSpec s = new Provider.LaunchSpec("claude", dir, List.of(dir.resolve("other")), "haiku", "low",
-                List.of("mcp__juno__report"), List.of("Write"), dir.resolve("sp.md"), dir.resolve("mcp.json"), false,
+                dir.resolve("permissions.json"), dir.resolve("sp.md"), dir.resolve("mcp.json"), false,
                 dir.resolve("plugins"), "sess-1", "a1", java.util.Map.of(), true);
         String line = String.join(" ", cc.commandLine(s));
         for (String flag : List.of("-p", "--input-format stream-json", "--output-format stream-json", "--verbose",
                 "--forward-subagent-text", "--chrome", "--model haiku", "--effort low", "--add-dir",
-                "--allowedTools mcp__juno__report", "--disallowedTools Write", "--append-system-prompt-file",
+                "--settings " + dir.resolve("permissions.json"), "--append-system-prompt-file",
                 "--mcp-config", "--permission-prompt-tool mcp__juno__request_permission", "--plugin-dir", "--resume sess-1")) {
             assertTrue(line.contains(flag), "missing " + flag + " in " + line);
         }
         assertFalse(line.contains("--strict-mcp-config"), "an agent gets your own MCP servers too");
         assertFalse(line.contains("--permission-mode"), "Claude Code's own default: it asks what it would ask");
+        assertFalse(line.contains("--allowedTools"), "rules go in the settings file, never on the command line");
+        // A rule with quotes and spaces stays one value in the file (on the command line it broke every flag after it).
+        String quoted = "Bash(\"C:/Program Files/x.exe\":*)";
+        var settings = org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> juno.store.Json.MAPPER.readTree(
+                cc.permissionSettings(List.of("Bash(ls:*)", quoted), List.of("Write"))));
+        assertEquals(quoted, settings.path("permissions").path("allow").get(1).asText());
+        assertEquals("Write", settings.path("permissions").path("deny").get(0).asText());
         assertEquals("a1", cc.environment(s).get("JUNO_AGENT_ID"));
         assertTrue(cc.mcpConfig("http://127.0.0.1:1/mcp", "tok", java.util.Map.of()).contains("Bearer tok"));
         assertFalse(cc.userMessage("hi \"x\"").contains("\n"));

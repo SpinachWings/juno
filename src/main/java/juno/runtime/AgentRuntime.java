@@ -373,8 +373,10 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             }
             if (!juno) allowed.addAll(host.readRules(a));
             a.rules.forEach(r -> allowed.add(r.rule));
+            Path permissions = run.resolve("permissions.json");
+            AtomicFiles.writeString(permissions, provider.permissionSettings(allowed, juno ? JUNO_DISALLOWED : List.of()));
             Provider.LaunchSpec spec = new Provider.LaunchSpec(exe, folders.get(0), folders.subList(1, folders.size()),
-                    a.model, a.effort, allowed, juno ? JUNO_DISALLOWED : List.of(), sys, mcpFile, juno, plugins,
+                    a.model, a.effort, permissions, sys, mcpFile, juno, plugins,
                     a.sessionId, a.id, juno ? Map.of() : host.gitEnvironment(a, helper), !juno);
             AgentProcess[] self = new AgentProcess[1];
             l.process = self[0] = AgentProcess.start(provider, spec,

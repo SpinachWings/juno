@@ -77,6 +77,9 @@ public interface Provider {
      */
     String mcpConfig(String junoUrl, String token, Map<String, String> hostServers);
 
+    /** Settings file contents: {@code allow} never asks, {@code deny} is refused (the tool isn't offered). */
+    String permissionSettings(List<String> allow, List<String> deny);
+
     /** The name the permission prompt tool has inside the agent. */
     String permissionPromptTool();
 
@@ -97,10 +100,12 @@ public interface Provider {
      */
     /**
      * One agent process. {@code addDirs}: further folders it may work in. {@code strictMcp}: only the servers in
-     * {@code mcpConfigFile} (Juno), else the user's own MCP servers load too. {@code allowedTools}: rules that never ask.
+     * {@code mcpConfigFile} (Juno), else the user's own MCP servers load too. {@code permissionsFile}: the rules that
+     * never ask and the tools refused, written by {@link #permissionSettings} (a file, never the command line: a rule
+     * with a quote in it once broke every argument after it on Windows).
      */
     record LaunchSpec(String executable, Path workingDir, List<Path> addDirs, String model, String effort,
-                      List<String> allowedTools, List<String> disallowedTools, Path systemPromptFile,
+                      Path permissionsFile, Path systemPromptFile,
                       Path mcpConfigFile, boolean strictMcp, Path pluginDir, String resumeSession, String agentId,
                       Map<String, String> gitEnvironment, boolean chrome) {}
 

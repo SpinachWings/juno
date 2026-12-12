@@ -108,6 +108,20 @@ class PermissionRulesTest {
     }
 
     @Test
+    void variablesSetInFrontAreNotTheCommand() {
+        // The bug: this saved Bash(CHROME_BIN="/c/Program:*), which matched nothing and broke the agent's launch.
+        JsonNode in = bash("CHROME_BIN=\"/c/Program Files/Google/Chrome/chrome.exe\" CI=1 npx ng test --watch=false");
+        String rule = PermissionRules.propose("Bash", in, FOLDER).rule();
+        assertEquals("Bash(npx ng:*)", rule);
+        assertTrue(PermissionRules.allows(List.of(rule), "Bash", in, FOLDER));
+        assertEquals("Bash(\"C:/Program Files/x.exe\":*)",
+                PermissionRules.propose("Bash", bash("\"C:/Program Files/x.exe\" --run a"), FOLDER).rule());
+        assertTrue(PermissionRules.broken("Bash(CHROME_BIN=\"/c/Program:*)"));
+        assertFalse(PermissionRules.broken("Bash(npm test:*)"));
+        assertFalse(PermissionRules.broken("Edit(**)"));
+    }
+
+    @Test
     void ruleLists() {
         assertEquals(List.of("Bash(cd:*)", "Bash(echo a, b)", "Read"), PermissionRules.split("Bash(cd:*), Bash(echo a, b),Read"));
         assertTrue(PermissionRules.validAll("Bash(cd:*), Bash(npm test:*)"));
