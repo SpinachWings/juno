@@ -3,6 +3,7 @@ package juno;
 import static juno.TestRuntime.waitUntil;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -229,6 +230,144 @@ class RuntimeTest {
             var allow = juno.store.Json.MAPPER.readTree(java.nio.file.Files.readString(
                     t.home.agentRunDir("a1").resolve("permissions.json"))).path("permissions").path("allow");
             assertTrue(allow.toString().contains("\"Bash(\\\"C:/Program Files/x.exe\\\":*)\""), allow.toString());
+        }
+    }
+
+    @Test
+    void aConversationClaudeCodeDeletedStartsAFreshOneAndSaysSo() throws Exception {
+        JunoHome home = new JunoHome(dir.resolve("home"));
+        Agent a = new Agent();
+        a.id = "a1";
+        a.name = "bob";
+        a.conversationId = "c1";
+        a.sessionId = "gone-1";
+        new AgentStore(home).save(a);
+        java.nio.file.Files.createDirectories(dir.resolve("claude/projects/C--work"));
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent back = t.rt.agents().get(0);
+            t.rt.send(back, "carry on", "user");
+            waitUntil(() -> back.status == Agent.Status.DONE);
+            assertNotEquals("gone-1", back.sessionId, "the dead session isn't resumed");
+            assertTrue(t.rt.live("a1").history().stream().anyMatch(e -> e instanceof AgentEvent.Notice n
+                    && n.text().contains("no longer has bob's conversation")));
+            assertTrue(t.log(back).contains("carry on"), "the message still went");
+            assertTrue(t.log(back).contains("[An earlier conversation, continued]"), "with a recap");
+        }
+        // A transcript that is there is resumed as before.
+        Agent c = new Agent();
+        c.id = "a2";
+        c.name = "jim";
+        c.conversationId = "c2";
+        c.sessionId = "kept-1";
+        new AgentStore(home).save(c);
+        java.nio.file.Files.writeString(dir.resolve("claude/projects/C--work/kept-1.jsonl"), "{}");
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent jim = t.rt.byName("jim").orElseThrow();
+            t.rt.send(jim, "hi", "user");
+            waitUntil(() -> jim.status == Agent.Status.DONE);
+            assertTrue(t.rt.live("a2").history().stream().noneMatch(e -> e instanceof AgentEvent.Notice n
+                    && n.text().contains("no longer has")));
+        }
+    }
+
+    @Test
+    void clearEmptiesThePaneOnlyAndShowEarlierBringsItBack() throws Exception {
+        String session;
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            t.rt.send(bob, "one", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            session = bob.sessionId;
+            new PaneCommands(t.rt).handle(bob, "/clear");
+            assertTrue(t.rt.live(bob.id).history().isEmpty(), "the pane is empty");
+            assertTrue(t.rt.live(bob.id).view().hidden() > 0);
+            t.rt.send(bob, "two", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            assertEquals(session, bob.sessionId, "same session: the agent remembers");
+            assertTrue(t.log(bob).contains("two"));
+        }
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.rt.byName("bob").orElseThrow();
+            List<AgentEvent> shown = t.rt.live(bob.id).history();
+            assertTrue(shown.stream().anyMatch(e -> e instanceof AgentEvent.UserText u && u.text().equals("two")));
+            assertTrue(shown.stream().noneMatch(e -> e instanceof AgentEvent.UserText u && u.text().equals("one")),
+                    "after a restart the pane still starts at the /clear");
+            assertEquals(session, bob.sessionId);
+            Journal.Tail all = t.rt.earlier(bob, AgentRuntime.WINDOW);
+            assertEquals(0, all.hidden());
+            assertTrue(all.events().stream().anyMatch(e -> e instanceof AgentEvent.UserText u && u.text().equals("one")));
+            assertTrue(all.events().stream().anyMatch(e -> e instanceof AgentEvent.Cleared));
+        }
+    }
+
+    @Test
+    void aLongConversationLoadsOnlyItsEndButCountsAllOfIt() throws Exception {
+        JunoHome home = new JunoHome(dir.resolve("home"));
+        Agent a = new Agent();
+        a.id = "a1";
+        a.name = "bob";
+        a.conversationId = "c1";
+        new AgentStore(home).save(a);
+        Journal j = new Journal(home.journalsDir("a1").resolve("c1.jsonl"));
+        int total = AgentRuntime.WINDOW * 3;
+        for (int i = 0; i < total; i++) {
+            j.append(new AgentEvent.UserText("message " + i, "user"));
+            j.append(new AgentEvent.Usage(10, 0, 0, 0, 10, 0, 0, false));
+        }
+        j.append(new AgentEvent.Message("the last reply", null));
+        j.close();
+        try (TestRuntime t = new TestRuntime(dir)) {
+            var l = t.rt.live("a1");
+            Journal.Tail view = l.view();
+            assertEquals(AgentRuntime.WINDOW, view.events().size());
+            assertEquals(2 * total + 1 - AgentRuntime.WINDOW, view.hidden());
+            assertEquals(10L * total, l.conversationTokens, "the meters count the whole conversation");
+            assertEquals("the last reply", l.lastReply);
+            Journal.Tail more = t.rt.earlier(l.agent, AgentRuntime.WINDOW * 2);
+            assertEquals(AgentRuntime.WINDOW * 2, more.events().size());
+        }
+    }
+
+    @Test
+    void conversationsRememberTheirSessionsAndOpenAgain() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            t.rt.send(bob, "first", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            String first = bob.conversationId;
+            String s1 = bob.sessionId;
+            assertNotNull(s1);
+            new PaneCommands(t.rt).handle(bob, "/new");
+            t.rt.send(bob, "second", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            String second = bob.conversationId;
+            assertNotEquals(s1, bob.sessionId);
+
+            List<AgentRuntime.ConversationInfo> list = t.rt.conversations(bob);
+            assertEquals(List.of(second, first), list.stream().map(AgentRuntime.ConversationInfo::id).toList());
+            assertTrue(list.get(0).current());
+            assertEquals("first", list.get(1).firstMessage());
+            assertEquals(AgentRuntime.Memory.KEPT, list.get(1).memory());
+
+            assertNull(t.rt.openConversation(bob, first));
+            assertEquals(first, bob.conversationId);
+            assertEquals(s1, bob.sessionId, "its own session is resumed");
+            assertTrue(t.rt.live(bob.id).history().stream()
+                    .anyMatch(e -> e instanceof AgentEvent.UserText u && u.text().equals("first")));
+            assertTrue(bob.notices.isEmpty(), "no recap when the agent remembers it");
+
+            // Claude Code has deleted every transcript: the other one continues with a recap instead.
+            Files.createDirectories(dir.resolve("claude/projects/C--work"));
+            assertEquals(AgentRuntime.Memory.GONE, t.rt.conversations(bob).get(0).memory());
+            assertNull(t.rt.openConversation(bob, second));
+            assertNull(bob.sessionId);
+            t.rt.send(bob, "go on", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            String log = t.log(bob);
+            String sent = log.substring(log.lastIndexOf("[An earlier conversation, continued]"));
+            assertTrue(sent.contains("User: second"), sent);
+            assertTrue(sent.contains("You: ok"), sent);
+            assertTrue(sent.contains("go on"), sent);
         }
     }
 

@@ -68,6 +68,12 @@ public final class AgentPane {
     private boolean embedded;
     private String shownPermission;
     private final AgentRuntime.Listener listener;
+    /** "Show earlier" above the output, while the pane leaves out the start of the conversation (design §7.6). */
+    private final Label earlierText = new Label();
+    private final HBox earlier;
+    /** How many events the output holds from the journal's end, and how many come before them. */
+    private int loaded;
+    private int hidden;
 
     public AgentPane(AppContext ctx, Agent agent, PaneHost host) {
         this.ctx = ctx;
@@ -120,6 +126,17 @@ public final class AgentPane {
         meters.setAlignment(Pos.CENTER_LEFT);
         meters.getStyleClass().add("pane-meters");
 
+        earlierText.getStyleClass().add("dim");
+        earlierText.setMinWidth(0);
+        Button showEarlier = Ui.button("Show earlier", this::showEarlier);
+        Ui.withTip(showEarlier, "Load " + AgentRuntime.WINDOW + " more events of this conversation from its journal "
+                + "(past a /clear too). Long conversations load only their end, to keep Juno light.");
+        earlier = new HBox(8, earlierText, Ui.grow(), showEarlier);
+        earlier.setAlignment(Pos.CENTER_LEFT);
+        earlier.getStyleClass().add("pane-earlier");
+        earlier.managedProperty().bind(earlier.visibleProperty());
+        earlier.setVisible(false);
+
         input.setPromptText("Message " + agent.name + " — / for commands");
         input.setWrapText(true);
         input.setPrefRowCount(3);
@@ -147,20 +164,23 @@ public final class AgentPane {
         VBox bottom = new VBox(6, cardScroll, meters, input);
         bottom.getStyleClass().add("pane-bottom");
         root.setTop(top);
-        root.setCenter(new StackPane(output.node()));
+        StackPane outputHolder = new StackPane(output.node());
+        VBox.setVgrow(outputHolder, Priority.ALWAYS);
+        root.setCenter(new VBox(earlier, outputHolder));
         root.setBottom(bottom);
         root.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> host.used(agent.id));
         root.setMinSize(MIN_WIDTH, MIN_HEIGHT);
         root.getStyleClass().add("agent-pane");
 
         LiveAgent l = runtime.live(agent.id);
-        if (l != null) output.addAll(l.history());
+        if (l != null) show(l.view());
         listener = new AgentRuntime.Listener() {
             @Override public void changed(Agent a) { if (a == agent) Platform.runLater(AgentPane.this::refresh); }
 
             @Override public void event(Agent a, AgentEvent e) {
                 if (a == agent) Platform.runLater(() -> {
                     output.add(e);
+                    loaded++;
                     refresh();
                 });
             }
@@ -174,10 +194,9 @@ public final class AgentPane {
                 LiveAgent now = runtime.live(agent.id);
                 if (now == null) return;
                 // The new conversation as it is now; events after this arrive through event() in order.
-                List<AgentEvent> history = now.history();
+                juno.runtime.Journal.Tail view = now.view();
                 Platform.runLater(() -> {
-                    output.clear();
-                    output.addAll(history);
+                    show(view);
                     refresh();
                 });
             }
@@ -479,6 +498,11 @@ public final class AgentPane {
             case PaneCommands.Outcome.Sent s -> { }
             case PaneCommands.Outcome.Said s -> { if (!s.text().isEmpty()) runtime.say(agent, s.text(), s.level()); }
             case PaneCommands.Outcome.Help h -> runtime.say(agent, help(h.commands()), "info");
+            case PaneCommands.Outcome.Conversations c -> {
+                input.clear();
+                ConversationsWindow.show(runtime, agent, root.getScene() == null ? null : root.getScene().getWindow());
+                return;
+            }
         }
         input.clear();
         runtime.markRead(agent);
@@ -530,6 +554,21 @@ public final class AgentPane {
             out.add(new Autocomplete.Item("/" + c.name() + (takesArgs ? " " : ""), c.usage(), c.description()));
         }
         return out;
+    }
+
+    /** Replaces the output with {@code view}: the end of the conversation, and how many events come before it. */
+    private void show(juno.runtime.Journal.Tail view) {
+        output.clear();
+        output.addAll(view.events());
+        loaded = view.events().size();
+        hidden = view.hidden();
+        earlierText.setText(hidden == 1 ? "1 earlier event isn't shown." : hidden + " earlier events aren't shown.");
+        earlier.setVisible(hidden > 0);
+    }
+
+    /** "Show earlier": the output again with {@link AgentRuntime#WINDOW} more events before what it shows. */
+    private void showEarlier() {
+        show(runtime.earlier(agent, loaded + AgentRuntime.WINDOW));
     }
 
     private void resume() {

@@ -64,6 +64,11 @@ public final class AgentPrompts {
         return Prompts.render(Prompts.load("resume-recap.md"), v).trim();
     }
 
+    /** The recap of a conversation that continues without its Claude Code session (design §7.6). */
+    static String reopenRecap(String reason, String exchanges) {
+        return Prompts.render(Prompts.load("reopen-recap.md"), Map.of("reason", reason, "exchanges", exchanges)).trim();
+    }
+
     static String describeTool(AgentEvent.ToolUse t, Path folder) {
         JsonNode in;
         try {

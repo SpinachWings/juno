@@ -222,8 +222,34 @@ key (Manage keys… opens Settings → Keys; the lists update when keys are save
 apply from the next message (the process restarts; never mid-turn). Juno's editor has colour, model, effort and rules.
 
 ### 7.6 Conversations and data
-`/new` starts a new conversation; Juno keeps the journals and logs of the last 10 earlier conversations younger than
-30 days (logs rotate above 5 MB).
+Two things make up a conversation: Juno's **journal** (what the pane shows) and Claude Code's **sessions** (what the
+agent remembers; usually one, more when a session had to be replaced). Each journal records the sessions it used, as
+a `session` line that the pane doesn't show, so Juno knows which memory goes with which pane.
+- **Three commands, three things.** `/clear` empties the pane only: it journals a `cleared` mark, and the pane (and the
+  recap, and what is loaded) starts after the last mark; the agent remembers everything and the journal keeps it all
+  ("Show earlier" brings it back). `/new` starts a new conversation: a new journal and a new session, the old journal
+  kept as an earlier conversation. `/compact` shrinks the session (Claude Code's), and leaves the pane alone.
+- **Earlier conversations** (`/conversations`, not while the agent works): a list of the agent's conversations, newest
+  first, with when it started, its first message, its size and whether its memory is still there. **Open** makes one
+  current again (the one left becomes an earlier one, so nothing is lost): the pane shows it, and its next message
+  resumes its last session when Claude Code still has the transcript. When it doesn't (deleted, below, or a
+  conversation from before sessions were recorded), the next message starts a new session with a recap of what was
+  said (`reopen-recap.md`: the conversation's messages and replies, oldest first, shortened to about 12,000
+  characters), so the agent isn't starting blank. Claude Code's own `/resume` picker needs its interactive screen,
+  which agents over `-p` don't have, so the list is Juno's.
+- **Long conversations stay light.** A pane loads only the end of its journal: the last 1,500 events, at most 4 MB of
+  them, after the last `/clear`. "Show earlier" above the output loads 1,500 more each time (past a `/clear` too).
+  Meters and the last reply are still counted over the whole journal, which is read line by line rather than all at
+  once. While the app runs, the runtime keeps at most twice the window in memory for a pane being built; the pane
+  itself keeps what it shows until `/clear`, `/new`, a switch of conversation or a restart. No prompt to `/new` for
+  size: a long conversation no longer costs more to open.
+- **A conversation Claude Code deleted.** Claude Code deletes transcripts unused for `cleanupPeriodDays` (30 days by
+  default), and resuming one then fails on every message, `/resume` included ("No conversation found with session
+  ID"). Before resuming, Juno checks the transcript is still in Claude Code's `projects` folder; when it isn't, it
+  starts a new session in the same pane with the recap above and says so: the message still goes and the pane keeps
+  its history. With no `projects` folder at all nothing is concluded.
+- **What is kept:** the current conversation always; of the earlier ones, the last 10 younger than 30 days (journal and
+  logs; logs rotate above 5 MB).
 - **Archive** (agent editor) instead of delete: the agent leaves the board, its links go (linked agents are told it
   left), and its state, journals and logs move to `~/.juno/archive/<id>`, still trimmed by the same limits. Its name
   stays taken. The **Archived** tab (toolbar) lists archived agents, newest first, with their folders and last reply:
@@ -246,7 +272,9 @@ skills) — goes to the agent. Typing while an agent works adds the message to i
 | `/stop` | any | Interrupt the current turn; the conversation is kept. |
 | `/resume` | any | Continue an interrupted or failed agent with a recap. |
 | `/login` / `/logout` | any | Sign Claude Code in or out, for every agent (they share its config folder). |
-| `/new` | any | New conversation (Claude Code's `/clear`). |
+| `/clear` | any | Empty the pane; the agent remembers everything (§7.6). |
+| `/new` | any | New conversation: new pane and new session (Claude Code's `/clear`). |
+| `/conversations` | any | Earlier conversations, to open one again (§7.6). |
 | `/compact` | any | Claude Code's `/compact`. |
 | `/help` | any | The commands available there. |
 | `/assign <name> <task>` | Juno | §4.2, without Juno's tokens. |
@@ -410,7 +438,7 @@ subshells), no duplicate rules, one "always allow" answering other waiting reque
 commands with or without a space, and questions (answers in the SDK's shape, typed answers, Skip, rules never
 answering). The question card in the real window (choices clicked, Answer sent the right answers back); the file
 tab's tooltip showing its path. Rules passed in a settings file (a quoted rule stays one value; the real CLI drops denied
-tools from its list); variables in front of a command.
+tools from its list); variables in front of a command. A deleted transcript starting a fresh session with a recap (fake CLI). `/clear` (pane only, same session, kept after a restart), a long journal loading only its end with the meters counted over all of it, "Show earlier", and `/conversations` (sessions recorded per conversation, opening one resumes its own session, or sends the recap when Claude Code no longer has it), with a fake CLI and in the real window.
 
 **Still to verify:**
 - v3 agents against the real Claude Code (the scratch config's login had expired at the time of writing).

@@ -23,7 +23,10 @@ public final class LiveAgent {
     boolean stopRequested;
     long lastActivity = System.currentTimeMillis();
     final Map<String, PendingPermission> permissions = new LinkedHashMap<>();
+    /** The end of the current conversation (design §7.6): at most twice a pane's window, after the last /clear. */
     final List<AgentEvent> history = new ArrayList<>();
+    /** How many events of the current conversation's journal come before {@link #history}. */
+    int hidden;
 
     // Meters (design §7.3)
     public long contextTokens;
@@ -51,10 +54,17 @@ public final class LiveAgent {
         }
     }
 
-    /** The events of the current conversation so far (for a pane being built). */
+    /** The end of the current conversation (for a pane being built). */
     public List<AgentEvent> history() {
         synchronized (history) {
             return List.copyOf(history);
+        }
+    }
+
+    /** {@link #history()} and how many earlier events it leaves out ("Show earlier"), taken together. */
+    public Journal.Tail view() {
+        synchronized (history) {
+            return new Journal.Tail(List.copyOf(history), hidden);
         }
     }
 

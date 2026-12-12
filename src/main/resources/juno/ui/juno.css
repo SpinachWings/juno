@@ -163,6 +163,8 @@
 .meter-text.warn, .meter.warn { -fx-text-fill: -juno-warn; }
 .meter-text.bad, .meter.bad { -fx-text-fill: -juno-bad; }
 .pane-input { -fx-font-size: 13px; }
+.pane-earlier { -fx-padding: 4 8 4 8; -fx-border-color: transparent transparent -juno-line transparent; }
+.pane-earlier .label { -fx-font-size: 12px; }
 .card-permission { -fx-background-color: -juno-warn-bg; -fx-border-color: -juno-warn; -fx-padding: 8; }
 .card-title { -fx-text-fill: -juno-warn; }
 /* An agent's question (AskUserQuestion): blue rather than a permission's amber. */

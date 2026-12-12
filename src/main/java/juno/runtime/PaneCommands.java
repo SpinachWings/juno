@@ -15,6 +15,8 @@ public final class PaneCommands {
         record Sent() implements Outcome {}
         record Said(String text, String level) implements Outcome {}
         record Help(List<CommandRegistry.Command> commands) implements Outcome {}
+        /** /conversations: the pane shows the agent's conversations to open one again. */
+        record Conversations() implements Outcome {}
     }
 
     private final AgentRuntime runtime;
@@ -88,7 +90,12 @@ public final class PaneCommands {
                 runtime.logout(a);
                 return new Outcome.Said("Signing Claude Code out…", "dim");
             }
+            case "clear" -> { return said(runtime.clearPane(a), null); }
             case "new" -> { return said(runtime.newConversation(a), "New conversation from the next message."); }
+            case "conversations" -> {
+                if (a.turnOpen) return new Outcome.Said("Not while " + a.name + " is working.", "warn");
+                return new Outcome.Conversations();
+            }
             case "compact" -> { return said(runtime.compact(a), null); }
             case "help" -> { return new Outcome.Help(available(a)); }
             case "cantalkto" -> {

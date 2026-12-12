@@ -58,7 +58,9 @@ detail.
 | `/activate <skill> [message]` | agents | Load and follow a skill from your next message (`/activate superpowers`) |
 | `/stop` / `/resume` | any | Interrupt a turn / continue after an interruption |
 | `/login` / `/logout` | any | Sign Claude Code in or out for every agent (paste the browser's code in the pane) |
+| `/clear` | any | Empty the pane; the agent still remembers everything ("Show earlier" brings it back) |
 | `/new` / `/compact` / `/help` | any | New conversation / compact it / list the commands |
+| `/conversations` | any | Earlier conversations, to open one again |
 | `/assign <name> <task>` | Juno | Give an agent a task; its report comes back to Juno |
 | `/report <name>` or `/report all` | Juno | Ask agents where they stand |
 

@@ -129,6 +129,7 @@ final class OutputModel {
                 put(t.parent(), b);
             }
             case AgentEvent.Notice n -> put(null, new LineBlock(n.text(), "notice-" + n.level()));
+            case AgentEvent.Cleared c -> put(null, new LineBlock("── /clear: the pane started again here ──", "notice-dim"));
             case AgentEvent.Permission p -> {
                 PermissionBlock b = permissions.get(p.requestId());
                 if (b == null) {

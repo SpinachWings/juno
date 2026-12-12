@@ -145,6 +145,10 @@ public final class AboutTab extends ScrollPane {
                 + "conversation with a recap.");
         bullet("An agent's Claude Code process is closed after 10 idle minutes (Settings → Claude Code); its next "
                 + "message resumes the conversation.");
+        bullet("/clear empties a pane and nothing else: the agent remembers everything. /new starts a new conversation; "
+                + "/conversations opens an earlier one again. If Claude Code no longer has its memory (it deletes "
+                + "conversations unused for 30 days), it continues with a recap of what was said.");
+        bullet("Long conversations load only their end; \"Show earlier\" above the output loads more.");
         bullet("If Claude Code can't be found or is too old, Settings → Claude Code says so; set its full path there.");
         bullet("If Claude Code isn't signed in (Settings → Claude Code says), type /login in any pane: a browser page "
                 + "opens; paste the code it shows into that pane. It signs in every agent at once.");
