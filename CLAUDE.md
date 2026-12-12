@@ -99,6 +99,15 @@ $env:JUNO_HOME = "$env:TEMP\juno-scratch"; mvn javafx:run
    (put the pack's version in `AgentRuntime.launchFingerprint`). Watch for: packs from a one-off zip have no source
    (re-import by hand); updates only when the user asks; updated skills are instructions agents follow, so the user
    sees the changes first.
+6. **Retention you can control** (point 5 of the conversations design, design §7.6). Replace the fixed limits in
+   `JournalFiles` (keep the last 10 earlier conversations younger than 30 days; logs rotate above 5 MB) with settings:
+   last N conversations, D days, M MB per agent; the current conversation is always kept. Gzip earlier journals and
+   logs (text shrinks about 10×; `Journal.lines` and `/conversations` would read them through a gzip stream). A
+   Settings → Storage page showing what each agent and the archive take, with a "Clean up" button, and which
+   conversations Claude Code has already deleted (`cleanupPeriodDays`), so it's clear which can still be fully
+   resumed. Watch for: tidiness rather than need at today's sizes (~7 MB in `~/.juno`); never delete the current
+   conversation or one being opened; `JournalFiles` sorts by id, which ties within one second (sort by start time, as
+   `AgentRuntime.conversations` does).
 
 ## Checking things (notes for Claude)
 - Real window checks: `juno.ui.ScreenshotTool <output dir>` (board, output, agent editor, Archived tab, settings pages)
