@@ -63,7 +63,7 @@ public final class BoardView implements PaneHost {
             }
         });
         saveSizes.setOnFinished(e -> captureSizes());
-        pane(ctx.runtime.juno()); // Juno's pane: always on the board, movable, never hidden (design §3)
+        pane(ctx.runtime.juno()); // Juno's pane: on the board unless hidden, movable, never archived (design §3)
         layout.reconcile(ids());
         ctx.runtime.addListener(new AgentRuntime.Listener() {
             @Override public void agentsChanged() {
@@ -127,6 +127,11 @@ public final class BoardView implements PaneHost {
         return layout.shown(agentId);
     }
 
+    /** False for the last pane on the board: it can't be hidden. */
+    public boolean canHide(String agentId) {
+        return layout.canHide(agentId);
+    }
+
     private List<String> ids() {
         return ctx.runtime.agents().stream().map(a -> a.id).toList();
     }
@@ -159,10 +164,15 @@ public final class BoardView implements PaneHost {
 
     @Override
     public void hide(String id) {
-        if (id.equals(BoardLayout.JUNO)) return;
+        if (!layout.canHide(id)) {
+            Agent a = id.equals(BoardLayout.JUNO) ? ctx.runtime.juno() : null;
+            for (Agent x : ctx.runtime.agents()) if (x.id.equals(id)) a = x;
+            if (a != null) ctx.runtime.say(a, "The board always shows at least one pane.", "dim");
+            return;
+        }
         if (id.equals(maximised)) maximised = null;
         layout.hide(id);
-        if (id.equals(lastUsed)) lastUsed = BoardLayout.JUNO;
+        if (id.equals(lastUsed)) lastUsed = layout.shownIds().get(0);
         rebuild();
         persist();
     }
@@ -183,7 +193,7 @@ public final class BoardView implements PaneHost {
     /** ⇥ / ⤓ on a pane: a new agent (or a hidden one) to its right, or in a new row below it. */
     @Override
     public void split(String paneId, boolean right) {
-        String target = layout.shown(paneId) ? paneId : BoardLayout.JUNO;
+        String target = layout.shown(paneId) ? paneId : layout.shownIds().get(0);
         AgentEditor.create(ctx, root.getScene() == null ? null : root.getScene().getWindow(), hiddenAgents())
                 .ifPresent(a -> place(a, target, right));
     }
@@ -191,7 +201,7 @@ public final class BoardView implements PaneHost {
     /** + New agent: to the right of the pane you used last. */
     public void addAgent() {
         showRequested.run();
-        split(layout.shown(lastUsed) ? lastUsed : BoardLayout.JUNO, true);
+        split(layout.shown(lastUsed) ? lastUsed : layout.shownIds().get(0), true);
     }
 
     private void place(Agent a, String target, boolean right) {

@@ -36,6 +36,8 @@ public final class OutputView {
     private final javafx.scene.control.Tooltip tipPopup = new javafx.scene.control.Tooltip();
     private final PauseTransition throttle = new PauseTransition(Duration.millis(60));
     private boolean scheduled;
+    /** Whether new output keeps the view at the bottom. Changed only by the user's own scrolling (design §7.3). */
+    private boolean follow = true;
     private Runnable onUserScroll = () -> {};
 
     /** {@code folder} gives the agent's working folder, so paths inside it are shown relative to it. */
@@ -88,6 +90,11 @@ public final class OutputView {
         area.addEventHandler(org.fxmisc.richtext.event.MouseOverTextEvent.MOUSE_OVER_TEXT_END, e -> tipPopup.hide());
         area.setOnMouseMoved(e -> area.setCursor(actionAt(e.getX(), e.getY()) != null ? Cursor.HAND : Cursor.TEXT));
         area.addEventHandler(javafx.scene.input.ScrollEvent.SCROLL, e -> onUserScroll.run());
+        // Wheel, scroll bar, keys or a selection drag: once the scroll has happened, follow again only at the bottom.
+        for (var type : List.of(javafx.scene.input.ScrollEvent.SCROLL, javafx.scene.input.MouseEvent.MOUSE_DRAGGED,
+                javafx.scene.input.MouseEvent.MOUSE_RELEASED, javafx.scene.input.KeyEvent.KEY_PRESSED)) {
+            scroll.addEventFilter(type, e -> Platform.runLater(() -> follow = atBottom()));
+        }
         MenuItem copy = new MenuItem("Copy");
         copy.setOnAction(e -> area.copy());
         MenuItem copyAll = new MenuItem("Copy all");
@@ -145,7 +152,22 @@ public final class OutputView {
         scheduled = false;
         int from = model.takeDirty();
         if (from < 0) return;
-        boolean atBottom = atBottom();
+        // Where the user is reading, as a block and a line in it, so it stays on screen whatever changes above it.
+        int anchorBlock = -1, anchorLine = 0;
+        double anchorOffset = 0;
+        var flow = flow();
+        if (!follow && flow != null && !area.getVisibleParagraphs().isEmpty()) {
+            int top = area.visibleParToAllParIndex(0);
+            javafx.geometry.Bounds b = area.getVisibleParagraphBoundsOnScreen(0);
+            javafx.geometry.Bounds v = flow.localToScreen(flow.getBoundsInLocal());
+            for (int i = 0; i < paragraphs.size() && paragraphs.get(i) <= top; i++) anchorBlock = i;
+            if (anchorBlock >= 0 && b != null && v != null) {
+                anchorLine = top - paragraphs.get(anchorBlock);
+                anchorOffset = b.getMinY() - v.getMinY();
+            } else {
+                anchorBlock = -1;
+            }
+        }
         int start = from < offsets.size() ? offsets.get(from) : area.getLength();
         int par = from < paragraphs.size() ? paragraphs.get(from) : Math.max(0, area.getParagraphs().size() - 1);
         if (from >= offsets.size()) {
@@ -164,7 +186,18 @@ public final class OutputView {
             paragraphs.add(par + doc.lineStyles.size());
             model.blocks.get(i).render(doc, 0);
         }
-        area.replaceText(start, area.getLength(), doc.text.toString());
+        // Only the part that changed is replaced, not what is the same before and after it: replacing paragraphs that
+        // are on screen makes the view jump to where the replacement starts.
+        String now = area.getText(start, area.getLength());
+        String next = doc.text.toString();
+        int same = 0;
+        int max = Math.min(now.length(), next.length());
+        while (same < max && now.charAt(same) == next.charAt(same)) same++;
+        int tail = 0;
+        while (tail < max - same && now.charAt(now.length() - 1 - tail) == next.charAt(next.length() - 1 - tail)) tail++;
+        if (same < now.length() - tail || same < next.length() - tail) {
+            area.replaceText(start + same, start + now.length() - tail, next.substring(same, next.length() - tail));
+        }
         if (doc.length() > 0) area.setStyleSpans(start, spans(doc));
         for (int i = 0; i < doc.lineStyles.size(); i++) {
             int p = par + i;
@@ -175,7 +208,32 @@ public final class OutputView {
         if (last >= 0 && area.getParagraph(last).length() == 0) area.setParagraphStyle(last, Collections.emptyList());
         for (StyledDoc.Action a : doc.actions) actions.add(new Action(a.start() + start, a.end() + start, a.run()));
         for (StyledDoc.Tip t : doc.tips) tips.add(new Tip(t.start() + start, t.end() + start, t.text()));
-        if (atBottom) Platform.runLater(this::scrollToEnd);
+        if (follow) {
+            scrollToEnd();
+            // Wrapped lines get their real heights at layout, so the bottom is set again once that has happened.
+            Platform.runLater(() -> {
+                if (follow) scrollToEnd();
+            });
+        } else if (anchorBlock >= 0 && anchorBlock < paragraphs.size()) {
+            int first = paragraphs.get(anchorBlock);
+            int end = anchorBlock + 1 < paragraphs.size() ? paragraphs.get(anchorBlock + 1) : area.getParagraphs().size();
+            int p = Math.max(first, Math.min(first + anchorLine, end - 1));
+            flow.showAtOffset(Math.min(p, area.getParagraphs().size() - 1), anchorOffset);
+        }
+    }
+
+    /**
+     * The area's own virtual flow (RichTextFX keeps it private): it can put a paragraph at an exact pixel offset, which
+     * the area's public methods can't. Null if that ever changes.
+     */
+    private org.fxmisc.flowless.VirtualFlow<?, ?> flow() {
+        try {
+            var f = org.fxmisc.richtext.GenericStyledArea.class.getDeclaredField("virtualFlow");
+            f.setAccessible(true);
+            return (org.fxmisc.flowless.VirtualFlow<?, ?>) f.get(area);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
     }
 
     private static org.fxmisc.richtext.model.StyleSpans<Collection<String>> spans(StyledDoc doc) {
@@ -190,14 +248,22 @@ public final class OutputView {
         return b.create();
     }
 
+    /** Whether the last line is on screen (the text ends with a newline, so the last paragraph is empty). */
     private boolean atBottom() {
-        double y = scroll.estimatedScrollYProperty().getValue();
-        double total = scroll.totalHeightEstimateProperty().getValue();
-        double h = scroll.getHeight();
-        return total <= h + 2 || y + h >= total - 40;
+        var visible = area.getVisibleParagraphs();
+        if (visible.isEmpty()) return true;
+        int n = area.getParagraphs().size();
+        int last = area.visibleParToAllParIndex(visible.size() - 1);
+        if (last >= n - 1) return true;
+        if (last < n - 2) return false;
+        javafx.geometry.Bounds b = area.getVisibleParagraphBoundsOnScreen(visible.size() - 1);
+        javafx.geometry.Bounds a = area.localToScreen(area.getBoundsInLocal());
+        return b == null || a == null || b.getMaxY() <= a.getMaxY() + 24;
     }
 
+    /** Back to the bottom, following new output again. */
     public void scrollToEnd() {
+        follow = true;
         int last = area.getParagraphs().size() - 1;
         if (last >= 0) area.showParagraphAtBottom(last);
     }

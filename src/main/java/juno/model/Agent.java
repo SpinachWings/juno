@@ -74,6 +74,8 @@ public class Agent {
     public String awaitingReport;
     /** Notices sent with the agent's next message (link changes, loop guard); never on their own. */
     public List<String> notices = new ArrayList<>();
+    /** A skill to load with the next message (/activate), as Claude Code names it ({@code superpowers:brainstorming}). */
+    public String pendingSkill;
     /** Hops of the agent-to-agent chain it is in (loop guard); 0 after a message from the user. */
     public int hop;
     /** Juno only: reports that arrived while she worked, sent together when she is next free. */

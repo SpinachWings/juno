@@ -63,7 +63,10 @@ final class OutputModel {
                 if (t.name().equals("Agent") || t.name().equals("Task")) return; // shown by its SubAgent block
                 ToolBlock b = new ToolBlock(t);
                 tools.put(t.id(), b);
-                if (!List.of("Edit", "MultiEdit", "Write", "TodoWrite").contains(t.name())) put(t.parent(), b);
+                // Edits show as diffs; a question shows as its own block (the Permission event), with its answer.
+                if (!List.of("Edit", "MultiEdit", "Write", "TodoWrite", "AskUserQuestion").contains(t.name())) {
+                    put(t.parent(), b);
+                }
             }
             case AgentEvent.ToolResult r -> {
                 SubAgentBlock sa = subAgents.get(r.toolUseId());
@@ -500,6 +503,10 @@ final class OutputModel {
         void render(StyledDoc d, int depth) {
             boolean pending = p.answer() == null;
             JsonNode in = json(p.input());
+            if (p.tool().equals("AskUserQuestion")) {
+                renderQuestion(d, depth, in, pending);
+                return;
+            }
             String what = switch (p.tool()) {
                 case "Bash" -> in.path("command").asText();
                 case "Edit", "Write", "MultiEdit", "Read", "NotebookEdit" ->
@@ -525,6 +532,31 @@ final class OutputModel {
             } else {
                 d.line(ind(depth, "perm-done")).add("  ⎿  ", "elbow").add(p.answer(),
                         p.answer().startsWith("denied") || p.answer().equals("cancelled") ? "bad" : "good").newline();
+            }
+        }
+
+        /** An AskUserQuestion: each question and its choices; once answered, what was chosen. */
+        private void renderQuestion(StyledDoc d, int depth, JsonNode in, boolean pending) {
+            String box = pending ? "perm-pending" : "perm-done";
+            boolean firstQ = true;
+            for (JsonNode q : in.path("questions")) {
+                d.line(ind(depth, box, firstQ ? "gap-top" : "perm-pending"))
+                        .add("❓ ", pending ? "perm-title" : "dim").add(q.path("question").asText(), pending ? "perm-title" : "plain")
+                        .newline();
+                firstQ = false;
+                if (!pending) continue;
+                for (JsonNode o : q.path("options")) {
+                    d.line(ind(depth + 1, box)).add("·  " + o.path("label").asText(), "plain");
+                    String desc = o.path("description").asText("");
+                    if (!desc.isBlank()) d.add("  —  " + desc, "quiet");
+                    d.newline();
+                }
+            }
+            if (pending) {
+                d.line(ind(depth, box)).add("  ⎿  ", "elbow").add("Waiting for your answer below.", "quiet").newline();
+            } else {
+                d.line(ind(depth, box)).add("  ⎿  ", "elbow").add(p.answer(),
+                        p.answer().equals("skipped") || p.answer().equals("cancelled") ? "bad" : "good").newline();
             }
         }
     }

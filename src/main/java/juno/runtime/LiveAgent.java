@@ -46,7 +46,8 @@ public final class LiveAgent {
 
     public List<PendingPermission> pendingPermissions() {
         synchronized (permissions) {
-            return List.copyOf(permissions.values());
+            // Answered ones stay in the map until their waiting thread wakes; they aren't pending any more.
+            return permissions.values().stream().filter(p -> !p.answer.isDone()).toList();
         }
     }
 
@@ -57,7 +58,10 @@ public final class LiveAgent {
         }
     }
 
-    /** A permission prompt waiting for the user (design §7.4). */
+    /** Claude Code's tool for asking the user to choose; it reaches Juno through the permission prompt tool. */
+    public static final String QUESTION_TOOL = "AskUserQuestion";
+
+    /** A permission prompt, or a question (AskUserQuestion), waiting for the user (design §7.4). */
     public static final class PendingPermission {
         public final String id;
         public final String tool;
@@ -72,6 +76,11 @@ public final class LiveAgent {
             this.input = input;
             this.proposedRule = rule;
             this.proposedDescription = description;
+        }
+
+        /** Whether this is the agent asking the user to choose, not asking for permission. */
+        public boolean question() {
+            return QUESTION_TOOL.equals(tool);
         }
     }
 }

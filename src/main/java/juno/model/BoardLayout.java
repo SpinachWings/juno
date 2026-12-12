@@ -75,11 +75,15 @@ public final class BoardLayout {
         rowDividers = new ArrayList<>();
     }
 
-    /** Hides an agent: it keeps running, its neighbours take the space. Juno can't be hidden. */
+    /** Whether {@code id} may be hidden: anyone, Juno too, except the last pane shown (the board is never empty). */
+    public boolean canHide(String id) {
+        return shown(id) && shownIds().size() > 1;
+    }
+
+    /** Hides an agent (or Juno): it keeps running, its neighbours take the space. */
     public void hide(String id) {
-        if (id.equals(JUNO)) return;
+        if (!canHide(id)) return;
         int r = rowOf(id);
-        if (r < 0) return;
         remove(id);
         hidden.put(id, r);
     }
@@ -95,6 +99,10 @@ public final class BoardLayout {
         if (row.panes.isEmpty()) {
             rows.remove(r);
             rowDividers = new ArrayList<>();
+        }
+        if (rows.isEmpty() && !id.equals(JUNO)) { // the last pane shown went while Juno was hidden: she comes back
+            hidden.remove(JUNO);
+            rows.add(new Row(JUNO));
         }
     }
 
@@ -119,8 +127,9 @@ public final class BoardLayout {
     }
 
     /**
-     * Makes the layout match the agents that exist: unknown panes go, Juno is always shown, and agents nobody placed
-     * (e.g. made while the window was closed) are added at the end of the last row.
+     * Makes the layout match the agents that exist: unknown panes go, Juno is shown unless the user hid her (and
+     * always when nothing else is), and agents nobody placed (e.g. made while the window was closed) are added at the
+     * end of the last row.
      */
     public void reconcile(Collection<String> agentIds) {
         for (Row row : rows) {
@@ -131,9 +140,12 @@ public final class BoardLayout {
         int rowsBefore = rows.size();
         rows.removeIf(r -> r.panes.isEmpty());
         if (rows.size() != rowsBefore) rowDividers = new ArrayList<>();
-        hidden.keySet().removeIf(id -> !agentIds.contains(id));
-        if (rows.isEmpty()) rows.add(new Row(JUNO));
-        if (!shown(JUNO)) rows.get(0).panes.add(0, JUNO);
+        hidden.keySet().removeIf(id -> !id.equals(JUNO) && !agentIds.contains(id));
+        if (rows.isEmpty()) {
+            hidden.remove(JUNO);
+            rows.add(new Row(JUNO));
+        }
+        if (!shown(JUNO) && !isHidden(JUNO)) rows.get(0).panes.add(0, JUNO);
         for (String id : agentIds) if (!shown(id) && !isHidden(id)) show(id);
         for (Row r : rows) if (r.dividers.size() != r.panes.size() - 1) r.dividers = new ArrayList<>();
         if (rowDividers.size() != rows.size() - 1) rowDividers = new ArrayList<>();

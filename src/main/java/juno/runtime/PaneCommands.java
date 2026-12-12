@@ -38,7 +38,7 @@ public final class PaneCommands {
         List<CommandRegistry.Command> out = new ArrayList<>(CommandRegistry.ofScope(CommandRegistry.Scope.ANY_PANE));
         if (Orchestration.isJuno(a)) {
             out.removeIf(c -> c.name().equals("cantalkto") || c.name().equals("stoptalkingto")
-                    || c.name().startsWith("checkfor"));
+                    || c.name().startsWith("checkfor") || c.name().equals("activate"));
             out.addAll(CommandRegistry.ofScope(CommandRegistry.Scope.JUNO_ONLY));
         }
         return out;
@@ -58,11 +58,29 @@ public final class PaneCommands {
                 return new Outcome.Said("", "dim");
             }
         }
-        if (!text.startsWith("/")) return send(a, text);
-        Parsed c = parse(text);
+        if (!text.startsWith("/")) {
+            LiveAgent.PendingPermission q = runtime.pendingQuestion(a);
+            if (q == null) return send(a, text);
+            // The agent is waiting on a question: what is typed is the answer (to each question, if several).
+            java.util.Map<String, String> answers = new java.util.LinkedHashMap<>();
+            for (var each : q.input.path("questions")) answers.put(each.path("question").asText(), text);
+            return said(runtime.answerQuestion(a, q.id, answers), null);
+        }
+        Parsed c = glued(a, text);
         boolean juno = Orchestration.isJuno(a);
         String args = c.args();
         switch (c.name()) {
+            case "activate" -> {
+                if (args.isBlank()) return new Outcome.Said("Usage: /activate <skill> [message]", "warn");
+                String[] p = args.split("\\s+", 2);
+                AgentRuntime.ActivateResult r = runtime.activate(a, p[0]);
+                if (r.refused()) return new Outcome.Said(r.text(), "warn");
+                if (p.length > 1 && !p[1].isBlank()) {
+                    if (a.pendingSkill == null) runtime.activate(a, p[0]); // it was queued already: keep it, don't cancel
+                    return send(a, p[1]); // the skill rides along with it
+                }
+                return new Outcome.Said(r.text(), "info");
+            }
             case "stop" -> { return said(runtime.stop(a), "Stopping " + a.name + "…"); }
             case "resume" -> { return said(runtime.resume(a), null); }
             case "login" -> { return said(runtime.login(a), null); }
@@ -101,6 +119,40 @@ public final class PaneCommands {
             }
             default -> { return send(a, text); } // Claude Code's own: custom commands, skills
         }
+    }
+
+    /** Juno's commands that need something after them: a name, or a skill. */
+    static final List<String> WITH_ARGUMENT = List.of("stoptalkingto", "cantalkto", "activate", "assign", "report");
+
+    /**
+     * {@code /cantalktobob} as {@code /cantalkto bob}, for every command that needs something after it (design §8). Only
+     * when what follows really is an agent's name (or {@code all} for /report) or one of the agent's skills; anything
+     * else ({@code /reportbug}, a Claude Code command of yours) stays as typed and goes to the agent.
+     */
+    Parsed glued(Agent a, String input) {
+        Parsed c = parse(input);
+        if (CommandRegistry.all().stream().anyMatch(x -> x.name().equals(c.name()))) return c;
+        String body = input.strip().substring(1);
+        for (String cmd : WITH_ARGUMENT) {
+            if (!c.name().startsWith(cmd) || c.name().length() == cmd.length()) continue;
+            String rest = body.substring(cmd.length()).strip();
+            boolean ours = cmd.equals("activate") ? runtime.hasSkill(a, rest.split("\\s+", 2)[0])
+                    : startsWithName(rest, cmd.equals("report"));
+            if (ours) return new Parsed(cmd, rest);
+        }
+        return c;
+    }
+
+    /** Whether {@code text} starts with an agent's name (Juno's too), case ignored, or with {@code all}. */
+    private boolean startsWithName(String text, boolean allowAll) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        List<String> names = new ArrayList<>();
+        for (Agent x : runtime.all()) names.add(x.name.toLowerCase(Locale.ROOT));
+        if (allowAll) names.add("all");
+        for (String n : names) {
+            if (lower.equals(n) || lower.startsWith(n) && Character.isWhitespace(lower.charAt(n.length()))) return true;
+        }
+        return false;
     }
 
     /**

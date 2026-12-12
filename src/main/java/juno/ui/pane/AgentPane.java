@@ -102,11 +102,9 @@ public final class AgentPane {
         Ui.withTip(hide, "Hide this pane. " + agent.name + " keeps running; show it again from the agent list.");
         Ui.withTip(maximise, "Maximise: this pane fills the whole board for a while, the others stay where they "
                 + "were. Click again, double-click the bar or press Esc to put the board back.");
-        top = new HBox(6, status, unread, name, where, Ui.grow(), modelLabel, resumeHolder, stopHolder, right, down, maximise);
-        if (!juno) top.getChildren().add(hide); // Juno is always on the board (design §3)
-        top.getChildren().add(edit);
-        boardOnly.addAll(List.of(right, down, maximise));
-        if (!juno) boardOnly.add(hide);
+        top = new HBox(6, status, unread, name, where, Ui.grow(), modelLabel, resumeHolder, stopHolder, right, down,
+                maximise, hide, edit);
+        boardOnly.addAll(List.of(right, down, maximise, hide));
         top.setAlignment(Pos.CENTER_LEFT);
         top.getStyleClass().add("pane-top");
         top.setOnMouseClicked(e -> {
@@ -345,12 +343,85 @@ public final class AgentPane {
     }
 
     private void refreshCards(LiveAgent l) {
-        List<LiveAgent.PendingPermission> perms = l.pendingPermissions();
+        List<LiveAgent.PendingPermission> perms = new ArrayList<>(l.pendingPermissions());
+        perms.sort(java.util.Comparator.comparing(p -> !p.question())); // a question first: the agent is stopped on it
         String permId = perms.isEmpty() ? null : perms.get(0).id;
         if (java.util.Objects.equals(permId, shownPermission)) return;
         shownPermission = permId;
         cards.getChildren().clear();
-        if (permId != null) cards.getChildren().add(permissionCard(perms.get(0)));
+        if (permId != null) {
+            LiveAgent.PendingPermission pp = perms.get(0);
+            cards.getChildren().add(pp.question() ? questionCard(pp) : permissionCard(pp));
+        }
+    }
+
+    /**
+     * An AskUserQuestion as Claude's own apps show it (design §7.4): each question with its choices (one, or several
+     * when it allows), a field for an answer of your own, Answer and Skip. The agent waits until then.
+     */
+    private VBox questionCard(LiveAgent.PendingPermission pp) {
+        Label title = new Label("❓ " + agent.name + " asks you to decide");
+        title.getStyleClass().add("card-title");
+        VBox card = new VBox(8, title);
+        List<java.util.function.Supplier<String>> picks = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        Button send = Ui.primary("Answer", () -> { });
+        Runnable check = () -> send.setDisable(picks.stream().anyMatch(s -> s.get().isBlank()));
+        for (var q : pp.input.path("questions")) {
+            String text = q.path("question").asText();
+            texts.add(text);
+            boolean multi = q.path("multiSelect").asBoolean(false);
+            Label head = Ui.dim(q.path("header").asText("") + (multi ? "  ·  choose any" : ""));
+            Label question = new Label(text);
+            question.setWrapText(true);
+            question.getStyleClass().add("question-text");
+            javafx.scene.layout.FlowPane options = new javafx.scene.layout.FlowPane(6, 6);
+            javafx.scene.control.ToggleGroup group = multi ? null : new javafx.scene.control.ToggleGroup();
+            List<javafx.scene.control.ToggleButton> buttons = new ArrayList<>();
+            TextField own = new TextField();
+            own.setPromptText("Or type your own answer");
+            for (var o : q.path("options")) {
+                javafx.scene.control.ToggleButton b = new javafx.scene.control.ToggleButton(o.path("label").asText());
+                b.getStyleClass().add("question-option");
+                String desc = o.path("description").asText("");
+                if (!desc.isBlank()) Ui.withTip(b, desc);
+                if (group != null) b.setToggleGroup(group);
+                b.selectedProperty().addListener((obs, was, is) -> {
+                    if (is) own.clear();
+                    check.run();
+                });
+                buttons.add(b);
+                options.getChildren().add(b);
+            }
+            own.textProperty().addListener((obs, was, is) -> {
+                if (!is.isBlank()) buttons.forEach(b -> b.setSelected(false));
+                check.run();
+            });
+            own.setOnAction(e -> { if (!send.isDisable()) send.fire(); });
+            picks.add(() -> {
+                if (!own.getText().isBlank()) return own.getText().strip();
+                return String.join(", ", buttons.stream().filter(javafx.scene.control.ToggleButton::isSelected)
+                        .map(javafx.scene.control.ToggleButton::getText).toList());
+            });
+            card.getChildren().add(new VBox(4, head, question, options, own));
+        }
+        send.setOnAction(e -> {
+            java.util.Map<String, String> answers = new java.util.LinkedHashMap<>();
+            for (int i = 0; i < texts.size(); i++) answers.put(texts.get(i), picks.get(i).get());
+            questionAnswered(pp, answers);
+        });
+        check.run();
+        Button skip = Ui.button("Skip", () -> questionAnswered(pp, null));
+        Ui.withTip(skip, "Don't choose: " + agent.name + " is told you skipped it and carries on with its own judgement.");
+        card.getChildren().add(new HBox(8, send, Ui.grow(), skip));
+        card.getStyleClass().addAll("card-permission", "card-question");
+        return card;
+    }
+
+    private void questionAnswered(LiveAgent.PendingPermission pp, java.util.Map<String, String> answers) {
+        String err = runtime.answerQuestion(agent, pp.id, answers);
+        if (err != null) runtime.say(agent, err, "warn");
+        input.requestFocus();
     }
 
     /** Allow once, always allow (with the rule editable first), or deny (design §7.4). */
@@ -364,7 +435,7 @@ public final class AgentPane {
         HBox.setHgrow(rule, Priority.ALWAYS);
         Label desc = Ui.dim("= " + pp.proposedDescription);
         rule.textProperty().addListener((o, a, b) -> desc.setText(
-                PermissionRules.valid(b) ? "= " + PermissionRules.describe(b) : "not a valid rule"));
+                PermissionRules.validAll(b) ? "= " + PermissionRules.describeAll(b) : "not a valid rule"));
         Button once = Ui.primary("Allow once", () -> answer(pp, AgentRuntime.Answer.ALLOW_ONCE, null));
         Button always = Ui.button("Always allow for " + agent.name, () -> answer(pp, AgentRuntime.Answer.ALLOW_AGENT, rule.getText()));
         Button deny = Ui.button("Deny", () -> answer(pp, AgentRuntime.Answer.DENY, null));
@@ -434,7 +505,23 @@ public final class AgentPane {
                         n -> runtime.byName(n).map(Agent::statusText).orElse(""));
             }
         }
+        if (lower.startsWith("/activate ") && !lower.matches("/activate\\s+\\S+\\s.*")) {
+            return Autocomplete.after(typed, "/activate ", runtime.activateChoices(agent), "", s -> "skill");
+        }
         if (typed.contains(" ")) return List.of();
+        // Joined to the command (/cantalktobob, /activatesuperpowers): the same choices, without the space.
+        for (String c : List.of("stoptalkingto", "cantalkto", "activate", "assign", "report")) {
+            if (!lower.startsWith("/" + c) || lower.length() == c.length() + 1) continue;
+            if (c.equals("activate")) {
+                return Autocomplete.after(typed, typed.substring(0, c.length() + 1), runtime.activateChoices(agent), "",
+                        s -> "skill");
+            }
+            List<String> choices = new ArrayList<>(names);
+            if (c.equals("report")) choices.add("all");
+            List<Autocomplete.Item> joined = Autocomplete.after(typed, typed.substring(0, c.length() + 1), choices,
+                    c.equals("assign") ? " " : "", n -> runtime.byName(n).map(Agent::statusText).orElse(""));
+            if (!joined.isEmpty()) return joined;
+        }
         List<Autocomplete.Item> out = new ArrayList<>();
         String q = lower.substring(1);
         for (CommandRegistry.Command c : commands.available(agent)) {

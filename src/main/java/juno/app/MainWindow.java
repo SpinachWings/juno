@@ -88,10 +88,13 @@ public final class MainWindow {
         board.onShowRequested(() -> boardToggle.setSelected(true));
         stage.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDING, e -> foldersView.close());
 
-        ToggleButton agentsToggle = new ToggleButton("Agents");
+        ToggleButton agentsToggle = new ToggleButton("☰ Agents list");
+        agentsToggle.getStyleClass().add("panel-toggle");
         agentsToggle.setSelected(true);
-        Ui.withTip(agentsToggle, "The list of all agents: search, filter, show or hide their panes.");
+        Ui.withTip(agentsToggle, "Shows or hides the list of all agents beside the board: search, filter, show or "
+                + "hide their panes.");
         agentsToggle.visibleProperty().bind(boardToggle.selectedProperty());
+        agentsToggle.managedProperty().bind(boardToggle.selectedProperty());
 
         usage.getStyleClass().add("meter");
         usage.setTooltip(new javafx.scene.control.Tooltip("Your Claude plan's limits, from Claude Code's rate-limit "
@@ -99,7 +102,7 @@ public final class MainWindow {
 
         Button settings = Ui.button("Settings", () -> SettingsWindow.show(ctx, stage, SettingsWindow.Page.ABOUT));
 
-        HBox bar = new HBox(10, logo, add, agentsToggle, boardToggle, folders, prs, archived, Ui.grow(), inbox.button(), usage, settings);
+        HBox bar = new HBox(10, logo, add, boardToggle, folders, prs, archived, agentsToggle, Ui.grow(), inbox.button(), usage, settings);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("toolbar-bar");
 

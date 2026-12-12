@@ -133,11 +133,52 @@ public final class ScreenshotTool {
         run(() -> junoInput[0].clear());
 
         Agent bob = ctx.runtime.byName("bob").orElseThrow();
+        // bob asks with AskUserQuestion: a card with the choices; one click and Answer send it back.
+        var question = juno.store.Json.MAPPER.readTree("{\"questions\":[{\"question\":\"Which cache should the API use?\","
+                + "\"header\":\"Cache\",\"multiSelect\":false,\"options\":[{\"label\":\"Redis\",\"description\":\"Shared "
+                + "between instances\"},{\"label\":\"In memory\",\"description\":\"Simplest; lost on restart\"}]},"
+                + "{\"question\":\"Which parts get it?\",\"header\":\"Parts\",\"multiSelect\":true,\"options\":["
+                + "{\"label\":\"API\",\"description\":\"\"},{\"label\":\"Jobs\",\"description\":\"\"}]}]}");
+        var asked = java.util.concurrent.CompletableFuture.supplyAsync(
+                () -> ctx.runtime.requestPermission(bob.id, "AskUserQuestion", question, "q1"));
+        Thread.sleep(900);
+        shot("question-card", Stage.getWindows().get(0));
+        run(() -> {
+            for (javafx.scene.Node n : window[0].root().lookupAll(".question-option")) {
+                if (n instanceof javafx.scene.control.ToggleButton b && List.of("In memory", "API", "Jobs").contains(b.getText())) b.fire();
+            }
+            for (javafx.scene.Node n : window[0].root().lookupAll(".button")) {
+                if (n instanceof javafx.scene.control.Button b && "Answer".equals(b.getText())) b.fire();
+            }
+        });
+        String reply = asked.get(5, java.util.concurrent.TimeUnit.SECONDS).toString();
+        System.out.println("question answered from the card: "
+                + reply.contains("\"answers\":{\"Which cache should the API use?\":\"In memory\",\"Which parts get it?\":\"API, Jobs\"}"));
+        Thread.sleep(500);
+        shot("question-answered", Stage.getWindows().get(0));
+        // A short and a very long "always allow" rule: only the rule's text may be cut short, never its Remove button.
+        bob.rules.add(new Agent.AgentRule("Bash(npm test:*)", "any `npm test` command"));
+        bob.rules.add(new Agent.AgentRule("Bash(" + "C:/Users/someone/projects/a-very-long-folder-name/".repeat(3)
+                + "build.cmd:*)", "a very long command"));
         Platform.runLater(() -> AgentEditor.create(ctx, null, List.of()));
         Thread.sleep(1200);
         shotAndClose("New agent", "editor-new");
         Platform.runLater(() -> AgentEditor.edit(ctx, null, bob, () -> { }));
         Thread.sleep(1200);
+        boolean[] removeWhole = {true};
+        int[] removes = new int[1];
+        run(() -> {
+            Window w = Window.getWindows().stream().filter(x -> x instanceof Stage s && "Edit bob".equals(s.getTitle()))
+                    .findFirst().orElseThrow();
+            for (javafx.scene.Node n : w.getScene().getRoot().lookupAll(".button")) {
+                if (n instanceof javafx.scene.control.Button b && "Remove".equals(b.getText())) {
+                    removes[0]++;
+                    if (b.getWidth() + 0.5 < b.prefWidth(-1)) removeWhole[0] = false;
+                }
+            }
+        });
+        // Two rules' buttons plus the folder list's own Remove.
+        System.out.println("Remove buttons at full width: " + (removes[0] == 3 && removeWhole[0]));
         shotAndClose("Edit bob", "editor-edit");
 
         String[] names = {"about", "claude", "keys", "skills"};

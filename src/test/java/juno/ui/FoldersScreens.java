@@ -55,6 +55,7 @@ public final class FoldersScreens {
                 "- first thing", "- second thing", "", "> A quote worth keeping.", "",
                 "```java", "int x = 42; // a code block", "```", ""));
         Files.writeString(notes.resolve("todo.txt"), "plain text\nsecond line\n");
+        Files.writeString(notes.resolve("short-lived.txt"), "deleted outside Juno while open\n");
         Files.writeString(notes.resolve("projects/api-plan.md"), "# API plan\n\nShip it.\n");
         Files.writeString(notes.resolve("daily/2026-11-02.md"), "# Monday\n");
         Files.createDirectories(repo.resolve("src"));
@@ -96,10 +97,10 @@ public final class FoldersScreens {
         Thread.sleep(300);
 
         shot("01-board");
-        System.out.println("agents toggle shown on the board: " + toggleShown("Agents"));
+        System.out.println("agents toggle shown on the board: " + toggleShown("☰ Agents list"));
         toggle("Folders");
         Thread.sleep(400);
-        System.out.println("agents toggle shown on folders: " + toggleShown("Agents"));
+        System.out.println("agents toggle shown on folders: " + toggleShown("☰ Agents list"));
         shot("02-no-folders");
 
         run(() -> {
@@ -126,6 +127,27 @@ public final class FoldersScreens {
         select(notes.resolve("todo.txt"));
         Thread.sleep(400);
         shot("05-three-tabs");
+        String[] tip = new String[1];
+        run(() -> {
+            for (Node x : window.root().lookupAll(".tab-pane")) {
+                if (x instanceof javafx.scene.control.TabPane p && showing(p) && p.getSelectionModel().getSelectedItem() != null
+                        && p.getSelectionModel().getSelectedItem().getTooltip() != null) {
+                    tip[0] = p.getSelectionModel().getSelectedItem().getTooltip().getText();
+                }
+            }
+        });
+        System.out.println("tab tooltip is the file's path: " + notes.resolve("todo.txt").toString().equals(tip[0]));
+        System.out.println("open file marked in the tree: " + openRows());
+
+        // A file deleted outside Juno (an agent, Explorer) closes its tab when it has no unsaved edits.
+        select(notes.resolve("short-lived.txt"));
+        Thread.sleep(400);
+        int tabsBefore = openTabs();
+        Files.delete(notes.resolve("short-lived.txt"));
+        Thread.sleep(2600);
+        System.out.println("tab of a file deleted outside Juno closed: " + (openTabs() == tabsBefore - 1));
+        select(notes.resolve("todo.txt"));
+        Thread.sleep(300);
 
         // Ctrl + and Ctrl - change the text size; Ctrl 0 resets it.
         double before = size();
@@ -459,6 +481,27 @@ public final class FoldersScreens {
     /** A Ctrl + key press in the editor, as the view's filter sees it. */
     private static void key(KeyCode code) throws Exception {
         run(() -> editor().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", code, false, true, false, false)));
+    }
+
+    /** The names on tree rows marked as the open file. */
+    private static java.util.List<String> openRows() throws Exception {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        run(() -> {
+            for (Node n : tree().lookupAll(".folders-open")) {
+                if (n instanceof javafx.scene.control.TreeCell<?> c && c.getText() != null) out.add(c.getText());
+            }
+        });
+        return out;
+    }
+
+    private static int openTabs() throws Exception {
+        int[] n = new int[1];
+        run(() -> {
+            for (Node x : window.root().lookupAll(".tab-pane")) {
+                if (x instanceof javafx.scene.control.TabPane p && showing(p)) n[0] = Math.max(n[0], p.getTabs().size());
+            }
+        });
+        return n[0];
     }
 
     private static boolean toggleShown(String text) throws Exception {

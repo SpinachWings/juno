@@ -25,6 +25,9 @@ public final class CommandRegistry {
                     "Go through the review comments on the PR/MR of the current branch, one decision at a time."),
             new Command("checkformergeconflicts", "/checkformergeconflicts", Scope.ANY_PANE,
                     "Resolve the merge conflicts of the PR/MR of the current branch, one file at a time."),
+            new Command("activate", "/activate <skill> [message]", Scope.ANY_PANE,
+                    "Load and follow a skill (or a pack's entry skill: /activate superpowers) from your next message, "
+                            + "or from the message typed after it. Repeat to cancel."),
             new Command("stop", "/stop", Scope.ANY_PANE, "Interrupt the current turn; the conversation is kept."),
             new Command("resume", "/resume", Scope.ANY_PANE,
                     "Continue an interrupted or failed agent, with a recap of what it had done."),

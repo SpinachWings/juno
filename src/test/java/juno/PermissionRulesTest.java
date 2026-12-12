@@ -71,7 +71,8 @@ class PermissionRulesTest {
 
     @Test
     void proposals() {
-        assertEquals(new PermissionRules.Proposal("Bash(npm install:*)", "any `npm install` command"),
+        assertEquals(new PermissionRules.Proposal("Bash(npm install:*), Bash(npm test:*)",
+                        "any `npm install` command and any `npm test` command"),
                 PermissionRules.propose("Bash", bash("npm install left-pad && npm test"), FOLDER));
         assertEquals("Bash(ls:*)", PermissionRules.propose("Bash", bash("ls -la"), FOLDER).rule());
         assertEquals("Bash(touch:*)", PermissionRules.propose("Bash", bash("touch beta.txt"), FOLDER).rule());
@@ -88,6 +89,30 @@ class PermissionRulesTest {
         assertTrue(PermissionRules.allows(List.of(PermissionRules.propose("Bash", in, FOLDER).rule()), "Bash", in, FOLDER));
         JsonNode f = file("C:/elsewhere/a.py");
         assertTrue(PermissionRules.allows(List.of(PermissionRules.propose("Edit", f, FOLDER).rule()), "Edit", f, FOLDER));
+    }
+
+    @Test
+    void savingAProposalCoversTheWholeCommand() {
+        // The bug: "cd x && git status" proposed only Bash(cd:*), so it asked again and saved it again.
+        for (String cmd : List.of("cd C:/work/repo && git status", "cd repo; npm test | tail -5",
+                "(cd sub && ls) && git diff", "cat > a.txt <<'EOF'\nline one\nnpm ci\nEOF\ngit add a.txt",
+                "mvn -q verify \\\n  -DskipTests && echo done", "git commit -m \"$(cat <<'EOF'\nfix: it\n\nbody\nEOF\n)\"")) {
+            JsonNode in = bash(cmd);
+            List<String> saved = PermissionRules.split(PermissionRules.propose("Bash", in, FOLDER).rule());
+            assertTrue(PermissionRules.allows(saved, "Bash", in, FOLDER), cmd + " → " + saved);
+        }
+        assertEquals("Bash(git status:*)", PermissionRules.propose("Bash", bash("cd repo && git status"), FOLDER,
+                List.of("Bash(cd:*)")).rule(), "parts already allowed aren't proposed again");
+        assertEquals(List.of("Bash(cat:*)", "Bash(git add:*)"), PermissionRules.split(PermissionRules.propose("Bash",
+                bash("cat > a.txt <<EOF\nrm -rf /\nEOF\ngit add a.txt"), FOLDER).rule()), "a here-document is data");
+    }
+
+    @Test
+    void ruleLists() {
+        assertEquals(List.of("Bash(cd:*)", "Bash(echo a, b)", "Read"), PermissionRules.split("Bash(cd:*), Bash(echo a, b),Read"));
+        assertTrue(PermissionRules.validAll("Bash(cd:*), Bash(npm test:*)"));
+        assertFalse(PermissionRules.validAll("Bash(cd:*), Bash(npm"));
+        assertFalse(PermissionRules.validAll(" , "));
     }
 
     @Test

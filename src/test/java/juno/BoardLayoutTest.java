@@ -36,7 +36,25 @@ class BoardLayoutTest {
         l.show("a");
         assertEquals(List.of("b", "a"), l.rows.get(1).panes);
         l.hide(BoardLayout.JUNO);
-        assertTrue(l.shown(BoardLayout.JUNO), "Juno can't be hidden");
+        assertTrue(l.isHidden(BoardLayout.JUNO), "Juno can be hidden");
+        l.reconcile(List.of("a", "b"));
+        assertTrue(l.isHidden(BoardLayout.JUNO), "and stays hidden");
+        l.show(BoardLayout.JUNO);
+        assertTrue(l.shown(BoardLayout.JUNO));
+    }
+
+    @Test
+    void theBoardIsNeverEmpty() {
+        BoardLayout l = new BoardLayout();
+        l.hide(BoardLayout.JUNO);
+        assertTrue(l.shown(BoardLayout.JUNO), "the last pane can't be hidden");
+        l.addRight(BoardLayout.JUNO, "a");
+        l.hide(BoardLayout.JUNO);
+        l.hide("a");
+        assertTrue(l.shown("a"), "nor the last one after Juno was hidden");
+        l.remove("a"); // archived
+        assertTrue(l.shown(BoardLayout.JUNO), "Juno comes back when the last pane goes");
+        assertFalse(l.isHidden(BoardLayout.JUNO));
     }
 
     @Test

@@ -105,6 +105,77 @@ class RuntimeTest {
         }
     }
 
+    @Test
+    void alwaysAllowCoversTheWholeCommandNeverDuplicatesAndClearsOthersWaiting() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            String cdAndStatus = "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"cd sub && git status\"},\"tool_use_id\":\"%s\"}";
+            // Two calls waiting at once (parallel tools): one "always allow" answers both.
+            CompletableFuture<String> one = CompletableFuture.supplyAsync(() -> callQuietly(t, bob, cdAndStatus.formatted("a")));
+            CompletableFuture<String> two = CompletableFuture.supplyAsync(() -> callQuietly(t, bob,
+                    cdAndStatus.formatted("b").replace("git status", "git status --short")));
+            waitUntil(() -> t.rt.live(bob.id).pendingPermissions().size() == 2);
+            assertNull(t.rt.answer(bob, "a", AgentRuntime.Answer.ALLOW_AGENT, null));
+            assertTrue(one.get().contains("\"behavior\":\"allow\""));
+            assertTrue(two.get().contains("\"behavior\":\"allow\""), "the other request was covered by the new rules");
+            assertEquals(List.of("Bash(cd:*)", "Bash(git status:*)"), bob.rules.stream().map(r -> r.rule).toList());
+            assertTrue(t.rt.live(bob.id).pendingPermissions().isEmpty());
+            // The same command again: no question, no new rule.
+            assertTrue(callQuietly(t, bob, cdAndStatus.formatted("c")).contains("\"behavior\":\"allow\""));
+            // A rule typed that is already there isn't added twice.
+            CompletableFuture<String> three = CompletableFuture.supplyAsync(() -> callQuietly(t, bob,
+                    "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"ls\"},\"tool_use_id\":\"d\"}"));
+            waitUntil(() -> !t.rt.live(bob.id).pendingPermissions().isEmpty());
+            assertNull(t.rt.answer(bob, null, AgentRuntime.Answer.ALLOW_AGENT, "Bash(cd:*), Bash(ls:*)"));
+            assertTrue(three.get().contains("\"behavior\":\"allow\""));
+            assertEquals(List.of("Bash(cd:*)", "Bash(git status:*)", "Bash(ls:*)"), bob.rules.stream().map(r -> r.rule).toList());
+        }
+    }
+
+    @Test
+    void aQuestionWaitsForTheUsersAnswerAndGoesBackAsClaudeCodeExpects() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            bob.rules.add(new Agent.AgentRule("AskUserQuestion", "")); // even a rule never answers for the user
+            String ask = "{\"tool_name\":\"AskUserQuestion\",\"tool_use_id\":\"%s\",\"input\":{\"questions\":["
+                    + "{\"question\":\"Which cache?\",\"header\":\"Cache\",\"multiSelect\":false,\"options\":["
+                    + "{\"label\":\"Redis\",\"description\":\"shared\"},{\"label\":\"In memory\",\"description\":\"simple\"}]},"
+                    + "{\"question\":\"Which parts?\",\"header\":\"Parts\",\"multiSelect\":true,\"options\":["
+                    + "{\"label\":\"API\",\"description\":\"\"},{\"label\":\"Jobs\",\"description\":\"\"}]}]}}";
+            CompletableFuture<String> first = CompletableFuture.supplyAsync(() -> callQuietly(t, bob, ask.formatted("q1")));
+            waitUntil(() -> t.rt.pendingQuestion(bob) != null);
+            assertEquals(Agent.Status.PERMISSION, bob.status);
+            assertTrue(t.rt.answer(bob, "q1", AgentRuntime.Answer.ALLOW_ONCE, null).contains("asked a question"),
+                    "Allow once can't answer a question");
+            assertNull(t.rt.answerQuestion(bob, "q1", java.util.Map.of("Which cache?", "Redis", "Which parts?", "API, Jobs")));
+            String allowed = first.get();
+            assertTrue(allowed.contains("\"behavior\":\"allow\""), allowed);
+            assertTrue(allowed.contains("\"answers\":{\"Which cache?\":\"Redis\",\"Which parts?\":\"API, Jobs\"}"), allowed);
+            assertTrue(allowed.contains("\"questions\":["), "the questions go back too");
+
+            // Typed in the pane instead: the text answers each question.
+            CompletableFuture<String> second = CompletableFuture.supplyAsync(() -> callQuietly(t, bob, ask.formatted("q2")));
+            waitUntil(() -> t.rt.pendingQuestion(bob) != null);
+            assertEquals(new PaneCommands.Outcome.Sent(), new PaneCommands(t.rt).handle(bob, "neither, use files"));
+            assertTrue(second.get().contains("\"Which cache?\":\"neither, use files\""));
+            assertFalse(logged(t, bob, "neither, use files"), "an answer, not a message");
+
+            // Skipped: the agent is told and carries on.
+            CompletableFuture<String> third = CompletableFuture.supplyAsync(() -> callQuietly(t, bob, ask.formatted("q3")));
+            waitUntil(() -> t.rt.pendingQuestion(bob) != null);
+            assertNull(t.rt.answerQuestion(bob, "q3", null));
+            assertTrue(third.get().contains("\"behavior\":\"deny\"") && third.get().contains("skipped this question"));
+        }
+    }
+
+    private static boolean logged(TestRuntime t, Agent a, String s) {
+        try {
+            return t.log(a).contains(s);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static String callQuietly(TestRuntime t, Agent a, String args) {
         try {
             return TestRuntime.text(t.call(a, "request_permission", args));

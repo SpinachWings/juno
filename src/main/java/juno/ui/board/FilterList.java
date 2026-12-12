@@ -112,14 +112,9 @@ public final class FilterList {
         };
     }
 
-    /** Juno's row: like any agent's, but she can't be hidden (design §3). */
+    /** Juno's row: always first and never filtered out; she can be hidden like anyone (design §3). */
     private HBox junoRow() {
-        HBox row = row(ctx.runtime.juno());
-        CheckBox shown = (CheckBox) row.getChildren().get(0);
-        shown.setSelected(true);
-        shown.setDisable(true);
-        Ui.withTip(shown, "Juno can't be hidden.");
-        return row;
+        return row(ctx.runtime.juno());
     }
 
     private HBox row(Agent a) {
@@ -129,7 +124,10 @@ public final class FilterList {
             if (shown.isSelected()) board.showAgent(a);
             else board.hide(a.id);
         });
-        Ui.withTip(shown, "Show or hide this pane. Hidden agents keep running.");
+        boolean last = board.isShown(a.id) && !board.canHide(a.id);
+        shown.setDisable(last);
+        Ui.withTip(shown, last ? "The board always shows at least one pane."
+                : "Show or hide this pane. Hidden agents keep running.");
         Label unread = new Label("●");
         unread.getStyleClass().add("unread-dot");
         unread.setVisible(a.unread);

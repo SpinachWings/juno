@@ -304,6 +304,11 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         LiveAgent l = live.get(a.id);
         if (l == null) return;
         if (from.equals("user")) orchestration.fromUser(a);
+        if (from.equals("user") && a.pendingSkill != null) {
+            text = AgentPrompts.wrapper("activate-skill", Map.of("skill", a.pendingSkill)) + "\n\n" + text;
+            a.pendingSkill = null;
+            store.save(a);
+        }
         if (a.turnOpen && l.running()) {
             record(l, new AgentEvent.UserText(text, from));
             l.process.send(provider.userMessage(text));
@@ -397,6 +402,84 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
     public boolean pendingRestart(Agent a) {
         LiveAgent l = live.get(a.id);
         return l != null && l.running() && !launchFingerprint(a).equals(l.launched);
+    }
+
+    // ---------------------------------------------------------------- /activate (design §8)
+
+    /**
+     * /activate: queues a skill to load with the next message, or cancels it when it is already queued. A pack name
+     * means its entry skill ({@code using-<pack>}, or the pack's only skill). Returns what the pane says and whether
+     * it was a refusal.
+     */
+    public synchronized ActivateResult activate(Agent a, String query) {
+        if (Orchestration.isJuno(a)) return new ActivateResult("Juno has no skills: /activate is for the other agents.", true);
+        String found = resolveSkill(query);
+        if (found == null || found.startsWith("?")) {
+            String why = found == null ? a.name + " has no skill called " + query.strip() + "."
+                    : found.substring(1);
+            return new ActivateResult(why + " Its skills: " + String.join(", ", activateChoices(a)), true);
+        }
+        if (found.equals(a.pendingSkill)) {
+            a.pendingSkill = null;
+            store.save(a);
+            return new ActivateResult("Cancelled: " + found + " won't be loaded.", false);
+        }
+        a.pendingSkill = found;
+        store.save(a);
+        return new ActivateResult("Queued: " + a.name + " loads " + found + " with your next message. "
+                + "/activate it again to cancel.", false);
+    }
+
+    public record ActivateResult(String text, boolean refused) {}
+
+    /** {@code pack:skill} for a skill or pack name (case, spaces and dashes ignored); "?why" when it's unclear. */
+    private String resolveSkill(String query) {
+        String q = query.strip();
+        String packPart = null;
+        if (q.contains(":")) {
+            packPart = squash(q.substring(0, q.indexOf(':')));
+            q = q.substring(q.indexOf(':') + 1);
+        }
+        String want = squash(q);
+        if (want.isEmpty()) return null;
+        for (SkillPack pack : settings.get().skillPacks) {
+            List<String> names = skills.skillsOf(pack);
+            if (names.isEmpty()) continue;
+            if (packPart != null && !packPart.equals(squash(pack.id)) && !packPart.equals(squash(pack.name))) continue;
+            for (String sk : names) if (squash(sk).equals(want)) return pack.id + ":" + sk;
+            if (packPart == null && (want.equals(squash(pack.id)) || want.equals(squash(pack.name)))) {
+                for (String sk : names) {
+                    if (squash(sk).equals("using" + squash(pack.id)) || squash(sk).equals(squash(pack.id))) {
+                        return pack.id + ":" + sk;
+                    }
+                }
+                if (names.size() == 1) return pack.id + ":" + names.get(0);
+                return "?" + pack.name + " has several skills; name one.";
+            }
+        }
+        return null;
+    }
+
+    private static String squash(String s) {
+        return s.toLowerCase(java.util.Locale.ROOT).replaceAll("[\\s_\\-]", "");
+    }
+
+    /** Whether {@code query} names one of the agent's skills or packs (Juno has none). */
+    public boolean hasSkill(Agent a, String query) {
+        return !Orchestration.isJuno(a) && resolveSkill(query) != null;
+    }
+
+    /** Pack ids and skill names usable with /activate (Juno has none). */
+    public List<String> activateChoices(Agent a) {
+        List<String> out = new ArrayList<>();
+        if (Orchestration.isJuno(a)) return out;
+        for (SkillPack pack : settings.get().skillPacks) {
+            List<String> names = skills.skillsOf(pack);
+            if (names.isEmpty()) continue;
+            out.add(pack.id);
+            for (String sk : names) if (!out.contains(sk)) out.add(sk);
+        }
+        return out;
     }
 
     private List<Provider.SkillSet> skillSets() {
@@ -676,10 +759,12 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         if (l == null) return deny(AgentPrompts.agentGone());
         Agent a = l.agent;
         Path folder = folders(a).get(0);
-        for (Agent.AgentRule r : List.copyOf(a.rules)) {
-            if (PermissionRules.allows(List.of(r.rule), tool, input, folder)) return allow(input);
-        }
-        PermissionRules.Proposal proposal = PermissionRules.propose(tool, input, folder);
+        boolean question = tool.equals(LiveAgent.QUESTION_TOOL);
+        List<String> rules = ruleStrings(a);
+        // Together: each part of a compound command may be allowed by a different rule. A question always waits.
+        if (!question && PermissionRules.allows(rules, tool, input, folder)) return allow(input);
+        PermissionRules.Proposal proposal = question ? new PermissionRules.Proposal("", "a question for you")
+                : PermissionRules.propose(tool, input, folder, rules);
         String id = toolUseId == null || toolUseId.isBlank() ? UUID.randomUUID().toString() : toolUseId;
         LiveAgent.PendingPermission pending = new LiveAgent.PendingPermission(id, tool, input, proposal.rule(),
                 proposal.description());
@@ -688,7 +773,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
                 l.permissions.put(id, pending);
             }
             record(l, new AgentEvent.Permission(id, tool, input.toString(), proposal.rule(), proposal.description(), null));
-            setStatus(l, Status.PERMISSION, tool);
+            setStatus(l, Status.PERMISSION, question ? "a question for you" : tool);
             a.unread = true;
             store.save(a);
         }
@@ -709,25 +794,89 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         if (l == null) return null;
         LiveAgent.PendingPermission pp;
         synchronized (l.permissions) {
-            pp = requestId == null ? l.permissions.values().stream().findFirst().orElse(null) : l.permissions.get(requestId);
+            pp = requestId == null ? l.pendingPermissions().stream().findFirst().orElse(null) : l.permissions.get(requestId);
         }
-        if (pp == null) return "There's no permission request waiting.";
+        if (pp == null || pp.answer.isDone()) return "There's no permission request waiting.";
+        if (pp.question() && answer != Answer.DENY) return a.name + " asked a question: answer it in its pane.";
         String r = rule == null || rule.isBlank() ? pp.proposedRule : rule.strip();
-        if (answer == Answer.ALLOW_AGENT && !PermissionRules.valid(r)) return "`" + r + "` isn't a valid rule.";
+        if (answer == Answer.ALLOW_AGENT && !PermissionRules.validAll(r)) return "`" + r + "` isn't a valid rule.";
         String outcome = switch (answer) {
             case ALLOW_ONCE -> "allowed once";
             case ALLOW_AGENT -> {
-                a.rules.add(new Agent.AgentRule(r, PermissionRules.describe(r)));
+                List<String> have = ruleStrings(a);
+                for (String one : PermissionRules.split(r)) {
+                    if (!have.contains(one)) {
+                        a.rules.add(new Agent.AgentRule(one, PermissionRules.describe(one)));
+                        have.add(one);
+                    }
+                }
                 yield "always allowed for " + a.name + ": " + r;
             }
             case DENY -> "denied";
         };
-        record(l, new AgentEvent.Permission(pp.id, pp.tool, pp.input.toString(), r, PermissionRules.describe(r), outcome));
+        record(l, new AgentEvent.Permission(pp.id, pp.tool, pp.input.toString(), r, PermissionRules.describeAll(r), outcome));
         pp.answer.complete(answer == Answer.DENY
                 ? deny(AgentPrompts.result("request_permission", "denied", Map.of())) : allow(pp.input));
-        if (l.pendingPermissions().size() <= 1 && a.turnOpen) setStatus(l, Status.WORKING, "");
+        if (answer == Answer.ALLOW_AGENT) {
+            // Other requests waiting at the same time (parallel tools, sub-agents) that the new rules now cover.
+            List<String> rules = ruleStrings(a);
+            Path folder = folders(a).get(0);
+            for (LiveAgent.PendingPermission other : l.pendingPermissions()) {
+                if (other == pp || !PermissionRules.allows(rules, other.tool, other.input, folder)) continue;
+                record(l, new AgentEvent.Permission(other.id, other.tool, other.input.toString(), other.proposedRule,
+                        other.proposedDescription, "allowed by a rule for " + a.name));
+                other.answer.complete(allow(other.input));
+            }
+        }
+        if (l.pendingPermissions().isEmpty() && a.turnOpen) setStatus(l, Status.WORKING, "");
         store.save(a);
         return null;
+    }
+
+    /** The question the agent is waiting on (AskUserQuestion), if any. */
+    public LiveAgent.PendingPermission pendingQuestion(Agent a) {
+        LiveAgent l = live.get(a.id);
+        if (l == null) return null;
+        return l.pendingPermissions().stream().filter(LiveAgent.PendingPermission::question).findFirst().orElse(null);
+    }
+
+    /**
+     * Answers an agent's AskUserQuestion (design §7.4): {@code answers} maps each question's text to the chosen
+     * option's label (several joined with ", ") or to what the user typed. Null {@code answers} skips the question.
+     * Returns an error for the pane, or null.
+     */
+    public synchronized String answerQuestion(Agent a, String requestId, Map<String, String> answers) {
+        LiveAgent l = live.get(a.id);
+        LiveAgent.PendingPermission pp = l == null ? null : l.permissions.get(requestId);
+        if (pp == null || !pp.question() || pp.answer.isDone()) return "There's no question waiting.";
+        String outcome;
+        if (answers == null) {
+            outcome = "skipped";
+            pp.answer.complete(deny(AgentPrompts.result("request_permission", "skipped", Map.of())));
+        } else {
+            ObjectNode updated = (ObjectNode) pp.input.deepCopy();
+            ObjectNode out = updated.putObject("answers");
+            List<String> said = new ArrayList<>();
+            for (JsonNode q : pp.input.path("questions")) {
+                String text = q.path("question").asText();
+                String value = answers.getOrDefault(text, "").strip();
+                out.put(text, value);
+                said.add(value);
+            }
+            outcome = "answered: " + String.join(" · ", said);
+            pp.answer.complete(allow(updated));
+        }
+        record(l, new AgentEvent.Permission(pp.id, pp.tool, pp.input.toString(), "", "", outcome));
+        if (l.pendingPermissions().isEmpty() && a.turnOpen) setStatus(l, Status.WORKING, "");
+        store.save(a);
+        return null;
+    }
+
+    /** The agent's "always allow" rules, as strings. */
+    private static List<String> ruleStrings(Agent a) {
+        List<String> out = new ArrayList<>();
+        for (Agent.AgentRule r : List.copyOf(a.rules)) out.add(r.rule.strip());
+        return out;
     }
 
     private void cancelPermissions(LiveAgent l, String why) {

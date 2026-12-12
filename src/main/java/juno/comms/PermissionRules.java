@@ -19,6 +19,7 @@ public final class PermissionRules {
     private static final List<String> FILE_TOOLS = List.of("Read", "Edit", "Write", "MultiEdit", "NotebookEdit",
             "Glob", "Grep");
     private static final List<String> EDIT_TOOLS = List.of("Edit", "Write", "MultiEdit", "NotebookEdit");
+    private static final Pattern HEREDOC = Pattern.compile("<<-?\\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?");
 
     /** Programs whose first word is a subcommand, so a proposed rule keeps it ({@code Bash(npm install:*)}). */
     static final java.util.Set<String> SUBCOMMAND_PROGRAMS = java.util.Set.of("npm", "npx", "pnpm", "yarn", "bun",
@@ -84,11 +85,16 @@ public final class PermissionRules {
         return c.equals(arg.strip());
     }
 
-    /** {@code a && b; c | d} → its parts. Quoted separators aren't split (quotes are respected). */
+    /**
+     * {@code a && b; c | d} → its parts. Quoted separators aren't split (quotes are respected), a backslash-newline
+     * continues the line, the body of a here-document ({@code cat <<EOF ... EOF}) belongs to its command, and a
+     * subshell's brackets are dropped ({@code (cd x && y)} → {@code cd x}, {@code y}).
+     */
     static List<String> commandParts(String command) {
         List<String> parts = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         char quote = 0;
+        List<String> heredocs = new ArrayList<>();
         for (int i = 0; i < command.length(); i++) {
             char ch = command.charAt(i);
             if (quote != 0) {
@@ -96,9 +102,44 @@ public final class PermissionRules {
                 if (ch == quote) quote = 0;
                 continue;
             }
+            if (ch == '\\' && i + 1 < command.length() && command.charAt(i + 1) == '\n') {
+                i++;
+                cur.append(' ');
+                continue;
+            }
             if (ch == '"' || ch == '\'') {
                 quote = ch;
                 cur.append(ch);
+                continue;
+            }
+            if (ch == '<' && i + 2 < command.length() && command.charAt(i + 1) == '<' && command.charAt(i + 2) != '<') {
+                Matcher h = HEREDOC.matcher(command).region(i, command.length());
+                if (h.lookingAt()) {
+                    heredocs.add(h.group(1));
+                    cur.append(h.group());
+                    i = h.end() - 1;
+                    continue;
+                }
+            }
+            if (ch == '\n' && !heredocs.isEmpty()) {
+                // Skip each here-document's body, up to the line that is only its delimiter.
+                int at = i + 1;
+                for (String delim : heredocs) {
+                    while (at <= command.length()) {
+                        int end = command.indexOf('\n', at);
+                        if (end < 0) end = command.length();
+                        String line = command.substring(at, end).strip();
+                        at = end + 1;
+                        if (line.equals(delim)) break;
+                    }
+                }
+                heredocs.clear();
+                i = Math.min(at, command.length()) - 1;
+                if (!cur.toString().isBlank()) parts.add(cur.toString().strip());
+                cur.setLength(0);
+                continue;
+            }
+            if ((ch == '(' || ch == ')') && cur.toString().isBlank() || ch == ')' && !cur.toString().contains("(")) {
                 continue;
             }
             boolean two = i + 1 < command.length()
@@ -194,18 +235,29 @@ public final class PermissionRules {
      * the folder for file tools ({@code Edit(src/**)}), the domain for fetches, else the tool.
      */
     public static Proposal propose(String tool, JsonNode input, Path folder) {
+        return propose(tool, input, folder, List.of());
+    }
+
+    /**
+     * As {@link #propose(String, JsonNode, Path)}, given the rules the agent already has. A compound command gets one
+     * rule per part not already allowed, joined with ", " (see {@link #split}), so saving the proposal covers the
+     * whole command and the same command never asks again.
+     */
+    public static Proposal propose(String tool, JsonNode input, Path folder, List<String> existing) {
         if (tool.equals("Bash")) {
-            List<String> parts = commandParts(input.path("command").asText(""));
-            String first = parts.isEmpty() ? "" : parts.get(0);
-            String[] words = first.split("\\s+");
-            String prefix = words.length == 0 ? "" : words[0];
-            // The first word counts when it's a subcommand (npm install, git commit), not an argument (touch a.txt).
-            if (words.length > 1 && words[1].matches("[a-z][a-z0-9:-]*") && SUBCOMMAND_PROGRAMS.contains(
-                    words[0].replaceFirst("(?i)\\.(exe|cmd|bat)$", "").replaceFirst(".*[/\\\\]", ""))) {
-                prefix += " " + words[1];
+            List<String> rules = new ArrayList<>();
+            List<String> descriptions = new ArrayList<>();
+            for (String part : commandParts(input.path("command").asText(""))) {
+                if (existing.stream().anyMatch(r -> matches(r, tool, input, part, folder))) continue;
+                String prefix = bashPrefix(part);
+                if (prefix.isBlank()) return new Proposal("Bash", "any command");
+                String rule = "Bash(" + prefix + ":*)";
+                if (rules.contains(rule)) continue;
+                rules.add(rule);
+                descriptions.add("any `" + prefix + "` command");
             }
-            if (prefix.isBlank()) return new Proposal("Bash", "any command");
-            return new Proposal("Bash(" + prefix + ":*)", "any `" + prefix + "` command");
+            if (rules.isEmpty()) return new Proposal("Bash", "any command");
+            return new Proposal(String.join(", ", rules), String.join(" and ", descriptions));
         }
         if (FILE_TOOLS.contains(tool)) {
             String file = filePath(input);
@@ -231,6 +283,50 @@ public final class PermissionRules {
             if (!host.isEmpty()) return new Proposal("WebFetch(domain:" + host + ")", "fetching pages from " + host);
         }
         return new Proposal(tool, "any use of " + tool);
+    }
+
+    /** The program and, for programs with subcommands, the subcommand ({@code npm install}, {@code ls}). */
+    private static String bashPrefix(String part) {
+        String[] words = part.strip().split("\\s+");
+        String prefix = words.length == 0 ? "" : words[0];
+        // The first word counts when it's a subcommand (npm install, git commit), not an argument (touch a.txt).
+        if (words.length > 1 && words[1].matches("[a-z][a-z0-9:-]*") && SUBCOMMAND_PROGRAMS.contains(
+                words[0].replaceFirst("(?i)\\.(exe|cmd|bat)$", "").replaceFirst(".*[/\\\\]", ""))) {
+            prefix += " " + words[1];
+        }
+        return prefix;
+    }
+
+    /** {@code "Bash(cd:*), Bash(npm test:*)"} → its rules: commas inside brackets don't split. */
+    public static List<String> split(String rules) {
+        List<String> out = new ArrayList<>();
+        if (rules == null) return out;
+        int depth = 0;
+        StringBuilder cur = new StringBuilder();
+        for (char c : rules.toCharArray()) {
+            if (c == '(') depth++;
+            if (c == ')') depth = Math.max(0, depth - 1);
+            if (c == ',' && depth == 0) {
+                if (!cur.toString().isBlank()) out.add(cur.toString().strip());
+                cur.setLength(0);
+            } else {
+                cur.append(c);
+            }
+        }
+        if (!cur.toString().isBlank()) out.add(cur.toString().strip());
+        return out;
+    }
+
+    /** Plain words for one rule, or for several separated by commas. */
+    public static String describeAll(String rules) {
+        List<String> each = split(rules);
+        return each.isEmpty() ? "" : String.join(" and ", each.stream().map(PermissionRules::describe).toList());
+    }
+
+    /** Whether every rule in a comma-separated list is valid (and there is at least one). */
+    public static boolean validAll(String rules) {
+        List<String> each = split(rules);
+        return !each.isEmpty() && each.stream().allMatch(PermissionRules::valid);
     }
 
     /** Plain words for a rule typed by the user. */
