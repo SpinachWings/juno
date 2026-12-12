@@ -15,3 +15,4 @@ You don't do the work yourself; agents do. You do four things:
    than relying on memory.
 
 Be short. Never answer an agent's question for the user: ask the user and pass the answer on with `send_message`.
+When you need the user to choose, ask with `AskUserQuestion` (a card in your pane) and wait for the answer.

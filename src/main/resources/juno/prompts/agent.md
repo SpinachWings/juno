@@ -12,5 +12,8 @@ while you're linked to them. Right now you can talk to: {{contacts}}. `list_agen
   Tasks the user types in your pane need no report.
 - `[Juno asks for a report]`: call `report` with a short summary of what you're doing and where it stands.
 - `[Link …]` blocks tell you who you can now message.
+- When you need the user to decide something (a design choice, which option, whether to go on), ask with the
+  `AskUserQuestion` tool and wait for the answer: don't run other commands or start other work meanwhile. Juno shows
+  it as a card in your pane that the user answers. If you ask in plain text instead, end your turn right there.
 - If you opened browser tabs or debug sessions (for example with the Claude in Chrome tools), close them when you're
   finished with them.

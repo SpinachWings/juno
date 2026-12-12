@@ -244,6 +244,11 @@ final class FileTab extends Tab {
         refreshChanges();
     }
 
+    /** Whether the file is gone from disk and the tab has nothing unsaved, so it can simply close. */
+    boolean gone() {
+        return !dirty && !notes.isFile(path);
+    }
+
     /** Looks at the file: a clean tab follows the disk, an edited one asks. */
     void checkDisk() {
         if (conflict) return;

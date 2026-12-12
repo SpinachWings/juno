@@ -37,7 +37,12 @@ public final class AgentStore {
                 Path f = d.resolve("agent.json");
                 if (!Files.isRegularFile(f)) continue;
                 try {
-                    out.add(Json.MAPPER.readValue(f.toFile(), Agent.class));
+                    Agent a = Json.MAPPER.readValue(f.toFile(), Agent.class);
+                    // Older versions could save the same "always allow" rule many times; keep the first of each.
+                    java.util.Set<String> seen = new java.util.HashSet<>();
+                    a.rules.removeIf(r -> r.rule == null || juno.comms.PermissionRules.broken(r.rule)
+                            || !seen.add(r.rule.strip()));
+                    out.add(a);
                 } catch (IOException e) {
                     System.err.println("Skipping unreadable agent " + f + ": " + e.getMessage());
                 }

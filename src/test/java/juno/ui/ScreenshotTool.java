@@ -133,11 +133,106 @@ public final class ScreenshotTool {
         run(() -> junoInput[0].clear());
 
         Agent bob = ctx.runtime.byName("bob").orElseThrow();
+        // bob asks with AskUserQuestion: a card with the choices; one click and Answer send it back.
+        var question = juno.store.Json.MAPPER.readTree("{\"questions\":[{\"question\":\"Which cache should the API use?\","
+                + "\"header\":\"Cache\",\"multiSelect\":false,\"options\":[{\"label\":\"Redis\",\"description\":\"Shared "
+                + "between instances\"},{\"label\":\"In memory\",\"description\":\"Simplest; lost on restart\"}]},"
+                + "{\"question\":\"Which parts get it?\",\"header\":\"Parts\",\"multiSelect\":true,\"options\":["
+                + "{\"label\":\"API\",\"description\":\"\"},{\"label\":\"Jobs\",\"description\":\"\"}]}]}");
+        var asked = java.util.concurrent.CompletableFuture.supplyAsync(
+                () -> ctx.runtime.requestPermission(bob.id, "AskUserQuestion", question, "q1"));
+        Thread.sleep(900);
+        shot("question-card", Stage.getWindows().get(0));
+        run(() -> {
+            for (javafx.scene.Node n : window[0].root().lookupAll(".question-option")) {
+                if (n instanceof javafx.scene.control.ToggleButton b && List.of("In memory", "API", "Jobs").contains(b.getText())) b.fire();
+            }
+            for (javafx.scene.Node n : window[0].root().lookupAll(".button")) {
+                if (n instanceof javafx.scene.control.Button b && "Answer".equals(b.getText())) b.fire();
+            }
+        });
+        String reply = asked.get(5, java.util.concurrent.TimeUnit.SECONDS).toString();
+        System.out.println("question answered from the card: "
+                + reply.contains("\"answers\":{\"Which cache should the API use?\":\"In memory\",\"Which parts get it?\":\"API, Jobs\"}"));
+        Thread.sleep(500);
+        shot("question-answered", Stage.getWindows().get(0));
+        // /clear empties bob's pane only; "Show earlier" brings it back; /conversations lists both conversations.
+        java.util.function.Supplier<javafx.scene.Node> bobEarlier = () -> {
+            for (javafx.scene.Node n : window[0].root().lookupAll(".pane-earlier"))
+                if (n.getParent() != null && n.getParent().getParent() != null
+                        && n.getParent().getParent().lookupAll(".pane-input").stream().anyMatch(x -> x == bobInput[0])) return n;
+            return window[0].root().lookupAll(".pane-earlier").stream().filter(javafx.scene.Node::isVisible).findFirst().orElse(null);
+        };
+        run(() -> {
+            bobInput[0].setText("/clear");
+            bobInput[0].fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                    javafx.scene.input.KeyCode.ENTER, false, false, false, false));
+        });
+        Thread.sleep(600);
+        boolean[] bar = new boolean[1];
+        run(() -> { javafx.scene.Node n = bobEarlier.get(); bar[0] = n != null && n.isVisible(); });
+        System.out.println("/clear emptied the pane, Show earlier offered: " + bar[0]
+                + "; bob's memory kept: " + ctx.runtime.live(bob.id).agent.conversationId.equals("c1"));
+        shot("pane-cleared", Stage.getWindows().get(0));
+        run(() -> {
+            for (javafx.scene.Node n : window[0].root().lookupAll(".button"))
+                if (n instanceof javafx.scene.control.Button b && "Show earlier".equals(b.getText()) && b.isVisible()) b.fire();
+        });
+        Thread.sleep(600);
+        run(() -> { javafx.scene.Node n = bobEarlier.get(); bar[0] = n != null && n.isVisible(); });
+        System.out.println("Show earlier brought it all back (bar gone): " + !bar[0]);
+        shot("pane-show-earlier", Stage.getWindows().get(0));
+        Platform.runLater(() -> {
+            bobInput[0].setText("/conversations");
+            bobInput[0].fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                    javafx.scene.input.KeyCode.ENTER, false, false, false, false));
+        });
+        Thread.sleep(1200);
+        int[] rows = new int[1];
+        run(() -> Window.getWindows().stream().filter(x -> x instanceof Stage st && "bob's conversations".equals(st.getTitle()))
+                .findFirst().ifPresent(w -> rows[0] = ((javafx.scene.control.ListView<?>) w.getScene().getRoot()
+                        .lookup(".list-view")).getItems().size()));
+        System.out.println("/conversations lists both of bob's conversations: " + (rows[0] == 2));
+        shot("conversations", Window.getWindows().stream().filter(x -> x instanceof Stage st
+                && "bob's conversations".equals(st.getTitle())).findFirst().orElseThrow());
+        // Open the earlier one: it becomes current, with a recap queued (its session wasn't recorded).
+        run(() -> {
+            Window w = Window.getWindows().stream().filter(x -> x instanceof Stage st
+                    && "bob's conversations".equals(st.getTitle())).findFirst().orElseThrow();
+            @SuppressWarnings("unchecked")
+            var list = (javafx.scene.control.ListView<juno.runtime.AgentRuntime.ConversationInfo>) w.getScene().getRoot()
+                    .lookup(".list-view");
+            for (int i = 0; i < list.getItems().size(); i++) if (!list.getItems().get(i).current()) list.getSelectionModel().select(i);
+            for (javafx.scene.Node n : w.getScene().getRoot().lookupAll(".button"))
+                if (n instanceof javafx.scene.control.Button b && "Open".equals(b.getText())) b.fire();
+        });
+        Thread.sleep(800);
+        System.out.println("opened the earlier conversation: " + bob.conversationId.equals("c0")
+                + "; recap queued: " + bob.notices.stream().anyMatch(n -> n.contains("[An earlier conversation")));
+        shot("conversation-reopened", Stage.getWindows().get(0));
+        // A short and a very long "always allow" rule: only the rule's text may be cut short, never its Remove button.
+        bob.rules.add(new Agent.AgentRule("Bash(npm test:*)", "any `npm test` command"));
+        bob.rules.add(new Agent.AgentRule("Bash(" + "C:/Users/someone/projects/a-very-long-folder-name/".repeat(3)
+                + "build.cmd:*)", "a very long command"));
         Platform.runLater(() -> AgentEditor.create(ctx, null, List.of()));
         Thread.sleep(1200);
         shotAndClose("New agent", "editor-new");
         Platform.runLater(() -> AgentEditor.edit(ctx, null, bob, () -> { }));
         Thread.sleep(1200);
+        boolean[] removeWhole = {true};
+        int[] removes = new int[1];
+        run(() -> {
+            Window w = Window.getWindows().stream().filter(x -> x instanceof Stage s && "Edit bob".equals(s.getTitle()))
+                    .findFirst().orElseThrow();
+            for (javafx.scene.Node n : w.getScene().getRoot().lookupAll(".button")) {
+                if (n instanceof javafx.scene.control.Button b && "Remove".equals(b.getText())) {
+                    removes[0]++;
+                    if (b.getWidth() + 0.5 < b.prefWidth(-1)) removeWhole[0] = false;
+                }
+            }
+        });
+        // Two rules' buttons plus the folder list's own Remove.
+        System.out.println("Remove buttons at full width: " + (removes[0] == 3 && removeWhole[0]));
         shotAndClose("Edit bob", "editor-edit");
 
         String[] names = {"about", "claude", "keys", "skills"};
@@ -191,6 +286,11 @@ public final class ScreenshotTool {
             j.append(e);
         }
         j.close();
+        // An earlier conversation, for /conversations; its session isn't recorded (from before Juno recorded them).
+        Journal earlier = new Journal(home.journalsDir(a.id).resolve("c0.jsonl"));
+        earlier.append(new AgentEvent.UserText("Set up the project: a Maven build with JUnit 5.", "user"));
+        earlier.append(new AgentEvent.Message("Done: `pom.xml` with JUnit 5, and one test.", null));
+        earlier.close();
     }
 
     private static javafx.scene.control.ToggleButton toggle(MainWindow w, String text) {

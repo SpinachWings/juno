@@ -3,6 +3,7 @@ package juno;
 import static juno.TestRuntime.waitUntil;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -105,6 +106,77 @@ class RuntimeTest {
         }
     }
 
+    @Test
+    void alwaysAllowCoversTheWholeCommandNeverDuplicatesAndClearsOthersWaiting() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            String cdAndStatus = "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"cd sub && git status\"},\"tool_use_id\":\"%s\"}";
+            // Two calls waiting at once (parallel tools): one "always allow" answers both.
+            CompletableFuture<String> one = CompletableFuture.supplyAsync(() -> callQuietly(t, bob, cdAndStatus.formatted("a")));
+            CompletableFuture<String> two = CompletableFuture.supplyAsync(() -> callQuietly(t, bob,
+                    cdAndStatus.formatted("b").replace("git status", "git status --short")));
+            waitUntil(() -> t.rt.live(bob.id).pendingPermissions().size() == 2);
+            assertNull(t.rt.answer(bob, "a", AgentRuntime.Answer.ALLOW_AGENT, null));
+            assertTrue(one.get().contains("\"behavior\":\"allow\""));
+            assertTrue(two.get().contains("\"behavior\":\"allow\""), "the other request was covered by the new rules");
+            assertEquals(List.of("Bash(cd:*)", "Bash(git status:*)"), bob.rules.stream().map(r -> r.rule).toList());
+            assertTrue(t.rt.live(bob.id).pendingPermissions().isEmpty());
+            // The same command again: no question, no new rule.
+            assertTrue(callQuietly(t, bob, cdAndStatus.formatted("c")).contains("\"behavior\":\"allow\""));
+            // A rule typed that is already there isn't added twice.
+            CompletableFuture<String> three = CompletableFuture.supplyAsync(() -> callQuietly(t, bob,
+                    "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"ls\"},\"tool_use_id\":\"d\"}"));
+            waitUntil(() -> !t.rt.live(bob.id).pendingPermissions().isEmpty());
+            assertNull(t.rt.answer(bob, null, AgentRuntime.Answer.ALLOW_AGENT, "Bash(cd:*), Bash(ls:*)"));
+            assertTrue(three.get().contains("\"behavior\":\"allow\""));
+            assertEquals(List.of("Bash(cd:*)", "Bash(git status:*)", "Bash(ls:*)"), bob.rules.stream().map(r -> r.rule).toList());
+        }
+    }
+
+    @Test
+    void aQuestionWaitsForTheUsersAnswerAndGoesBackAsClaudeCodeExpects() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            bob.rules.add(new Agent.AgentRule("AskUserQuestion", "")); // even a rule never answers for the user
+            String ask = "{\"tool_name\":\"AskUserQuestion\",\"tool_use_id\":\"%s\",\"input\":{\"questions\":["
+                    + "{\"question\":\"Which cache?\",\"header\":\"Cache\",\"multiSelect\":false,\"options\":["
+                    + "{\"label\":\"Redis\",\"description\":\"shared\"},{\"label\":\"In memory\",\"description\":\"simple\"}]},"
+                    + "{\"question\":\"Which parts?\",\"header\":\"Parts\",\"multiSelect\":true,\"options\":["
+                    + "{\"label\":\"API\",\"description\":\"\"},{\"label\":\"Jobs\",\"description\":\"\"}]}]}}";
+            CompletableFuture<String> first = CompletableFuture.supplyAsync(() -> callQuietly(t, bob, ask.formatted("q1")));
+            waitUntil(() -> t.rt.pendingQuestion(bob) != null);
+            assertEquals(Agent.Status.PERMISSION, bob.status);
+            assertTrue(t.rt.answer(bob, "q1", AgentRuntime.Answer.ALLOW_ONCE, null).contains("asked a question"),
+                    "Allow once can't answer a question");
+            assertNull(t.rt.answerQuestion(bob, "q1", java.util.Map.of("Which cache?", "Redis", "Which parts?", "API, Jobs")));
+            String allowed = first.get();
+            assertTrue(allowed.contains("\"behavior\":\"allow\""), allowed);
+            assertTrue(allowed.contains("\"answers\":{\"Which cache?\":\"Redis\",\"Which parts?\":\"API, Jobs\"}"), allowed);
+            assertTrue(allowed.contains("\"questions\":["), "the questions go back too");
+
+            // Typed in the pane instead: the text answers each question.
+            CompletableFuture<String> second = CompletableFuture.supplyAsync(() -> callQuietly(t, bob, ask.formatted("q2")));
+            waitUntil(() -> t.rt.pendingQuestion(bob) != null);
+            assertEquals(new PaneCommands.Outcome.Sent(), new PaneCommands(t.rt).handle(bob, "neither, use files"));
+            assertTrue(second.get().contains("\"Which cache?\":\"neither, use files\""));
+            assertFalse(logged(t, bob, "neither, use files"), "an answer, not a message");
+
+            // Skipped: the agent is told and carries on.
+            CompletableFuture<String> third = CompletableFuture.supplyAsync(() -> callQuietly(t, bob, ask.formatted("q3")));
+            waitUntil(() -> t.rt.pendingQuestion(bob) != null);
+            assertNull(t.rt.answerQuestion(bob, "q3", null));
+            assertTrue(third.get().contains("\"behavior\":\"deny\"") && third.get().contains("skipped this question"));
+        }
+    }
+
+    private static boolean logged(TestRuntime t, Agent a, String s) {
+        try {
+            return t.log(a).contains(s);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static String callQuietly(TestRuntime t, Agent a, String args) {
         try {
             return TestRuntime.text(t.call(a, "request_permission", args));
@@ -136,6 +208,166 @@ class RuntimeTest {
             assertNull(t.rt.resume(back));
             waitUntil(() -> back.status == Agent.Status.DONE);
             assertTrue(t.log(back).contains("[Resumed after an interruption]"));
+        }
+    }
+
+    @Test
+    void aBrokenRuleIsDroppedAndRulesReachClaudeCodeInAFile() throws Exception {
+        JunoHome home = new JunoHome(dir.resolve("home"));
+        Agent a = new Agent();
+        a.id = "a1";
+        a.name = "bob";
+        a.conversationId = "c1";
+        a.rules.add(new Agent.AgentRule("Bash(ls:*)", ""));
+        a.rules.add(new Agent.AgentRule("Bash(CHROME_BIN=\"/c/Program:*)", ""));
+        a.rules.add(new Agent.AgentRule("Bash(\"C:/Program Files/x.exe\":*)", ""));
+        new AgentStore(home).save(a);
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent back = t.rt.agents().get(0);
+            assertEquals(List.of("Bash(ls:*)", "Bash(\"C:/Program Files/x.exe\":*)"), back.rules.stream().map(r -> r.rule).toList());
+            t.rt.send(back, "hi", "user");
+            waitUntil(() -> back.status == Agent.Status.DONE);
+            var allow = juno.store.Json.MAPPER.readTree(java.nio.file.Files.readString(
+                    t.home.agentRunDir("a1").resolve("permissions.json"))).path("permissions").path("allow");
+            assertTrue(allow.toString().contains("\"Bash(\\\"C:/Program Files/x.exe\\\":*)\""), allow.toString());
+        }
+    }
+
+    @Test
+    void aConversationClaudeCodeDeletedStartsAFreshOneAndSaysSo() throws Exception {
+        JunoHome home = new JunoHome(dir.resolve("home"));
+        Agent a = new Agent();
+        a.id = "a1";
+        a.name = "bob";
+        a.conversationId = "c1";
+        a.sessionId = "gone-1";
+        new AgentStore(home).save(a);
+        java.nio.file.Files.createDirectories(dir.resolve("claude/projects/C--work"));
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent back = t.rt.agents().get(0);
+            t.rt.send(back, "carry on", "user");
+            waitUntil(() -> back.status == Agent.Status.DONE);
+            assertNotEquals("gone-1", back.sessionId, "the dead session isn't resumed");
+            assertTrue(t.rt.live("a1").history().stream().anyMatch(e -> e instanceof AgentEvent.Notice n
+                    && n.text().contains("no longer has bob's conversation")));
+            assertTrue(t.log(back).contains("carry on"), "the message still went");
+            assertTrue(t.log(back).contains("[An earlier conversation, continued]"), "with a recap");
+        }
+        // A transcript that is there is resumed as before.
+        Agent c = new Agent();
+        c.id = "a2";
+        c.name = "jim";
+        c.conversationId = "c2";
+        c.sessionId = "kept-1";
+        new AgentStore(home).save(c);
+        java.nio.file.Files.writeString(dir.resolve("claude/projects/C--work/kept-1.jsonl"), "{}");
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent jim = t.rt.byName("jim").orElseThrow();
+            t.rt.send(jim, "hi", "user");
+            waitUntil(() -> jim.status == Agent.Status.DONE);
+            assertTrue(t.rt.live("a2").history().stream().noneMatch(e -> e instanceof AgentEvent.Notice n
+                    && n.text().contains("no longer has")));
+        }
+    }
+
+    @Test
+    void clearEmptiesThePaneOnlyAndShowEarlierBringsItBack() throws Exception {
+        String session;
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            t.rt.send(bob, "one", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            session = bob.sessionId;
+            new PaneCommands(t.rt).handle(bob, "/clear");
+            assertTrue(t.rt.live(bob.id).history().isEmpty(), "the pane is empty");
+            assertTrue(t.rt.live(bob.id).view().hidden() > 0);
+            t.rt.send(bob, "two", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            assertEquals(session, bob.sessionId, "same session: the agent remembers");
+            assertTrue(t.log(bob).contains("two"));
+        }
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.rt.byName("bob").orElseThrow();
+            List<AgentEvent> shown = t.rt.live(bob.id).history();
+            assertTrue(shown.stream().anyMatch(e -> e instanceof AgentEvent.UserText u && u.text().equals("two")));
+            assertTrue(shown.stream().noneMatch(e -> e instanceof AgentEvent.UserText u && u.text().equals("one")),
+                    "after a restart the pane still starts at the /clear");
+            assertEquals(session, bob.sessionId);
+            Journal.Tail all = t.rt.earlier(bob, AgentRuntime.WINDOW);
+            assertEquals(0, all.hidden());
+            assertTrue(all.events().stream().anyMatch(e -> e instanceof AgentEvent.UserText u && u.text().equals("one")));
+            assertTrue(all.events().stream().anyMatch(e -> e instanceof AgentEvent.Cleared));
+        }
+    }
+
+    @Test
+    void aLongConversationLoadsOnlyItsEndButCountsAllOfIt() throws Exception {
+        JunoHome home = new JunoHome(dir.resolve("home"));
+        Agent a = new Agent();
+        a.id = "a1";
+        a.name = "bob";
+        a.conversationId = "c1";
+        new AgentStore(home).save(a);
+        Journal j = new Journal(home.journalsDir("a1").resolve("c1.jsonl"));
+        int total = AgentRuntime.WINDOW * 3;
+        for (int i = 0; i < total; i++) {
+            j.append(new AgentEvent.UserText("message " + i, "user"));
+            j.append(new AgentEvent.Usage(10, 0, 0, 0, 10, 0, 0, false));
+        }
+        j.append(new AgentEvent.Message("the last reply", null));
+        j.close();
+        try (TestRuntime t = new TestRuntime(dir)) {
+            var l = t.rt.live("a1");
+            Journal.Tail view = l.view();
+            assertEquals(AgentRuntime.WINDOW, view.events().size());
+            assertEquals(2 * total + 1 - AgentRuntime.WINDOW, view.hidden());
+            assertEquals(10L * total, l.conversationTokens, "the meters count the whole conversation");
+            assertEquals("the last reply", l.lastReply);
+            Journal.Tail more = t.rt.earlier(l.agent, AgentRuntime.WINDOW * 2);
+            assertEquals(AgentRuntime.WINDOW * 2, more.events().size());
+        }
+    }
+
+    @Test
+    void conversationsRememberTheirSessionsAndOpenAgain() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            t.rt.send(bob, "first", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            String first = bob.conversationId;
+            String s1 = bob.sessionId;
+            assertNotNull(s1);
+            new PaneCommands(t.rt).handle(bob, "/new");
+            t.rt.send(bob, "second", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            String second = bob.conversationId;
+            assertNotEquals(s1, bob.sessionId);
+
+            List<AgentRuntime.ConversationInfo> list = t.rt.conversations(bob);
+            assertEquals(List.of(second, first), list.stream().map(AgentRuntime.ConversationInfo::id).toList());
+            assertTrue(list.get(0).current());
+            assertEquals("first", list.get(1).firstMessage());
+            assertEquals(AgentRuntime.Memory.KEPT, list.get(1).memory());
+
+            assertNull(t.rt.openConversation(bob, first));
+            assertEquals(first, bob.conversationId);
+            assertEquals(s1, bob.sessionId, "its own session is resumed");
+            assertTrue(t.rt.live(bob.id).history().stream()
+                    .anyMatch(e -> e instanceof AgentEvent.UserText u && u.text().equals("first")));
+            assertTrue(bob.notices.isEmpty(), "no recap when the agent remembers it");
+
+            // Claude Code has deleted every transcript: the other one continues with a recap instead.
+            Files.createDirectories(dir.resolve("claude/projects/C--work"));
+            assertEquals(AgentRuntime.Memory.GONE, t.rt.conversations(bob).get(0).memory());
+            assertNull(t.rt.openConversation(bob, second));
+            assertNull(bob.sessionId);
+            t.rt.send(bob, "go on", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            String log = t.log(bob);
+            String sent = log.substring(log.lastIndexOf("[An earlier conversation, continued]"));
+            assertTrue(sent.contains("User: second"), sent);
+            assertTrue(sent.contains("You: ok"), sent);
+            assertTrue(sent.contains("go on"), sent);
         }
     }
 

@@ -118,6 +118,9 @@ public final class FoldersView {
     private final Map<Path, List<Git.Worktree>> worktrees = new ConcurrentHashMap<>();
     private final javafx.animation.Timeline worktreeScan = new javafx.animation.Timeline(
             new javafx.animation.KeyFrame(javafx.util.Duration.seconds(10), e -> scanWorktrees()));
+    /** Open files are looked at every two seconds: one deleted elsewhere (an agent, Explorer) closes its tab. */
+    private final javafx.animation.Timeline diskCheck = new javafx.animation.Timeline(
+            new javafx.animation.KeyFrame(javafx.util.Duration.seconds(2), e -> { if (this.showing && !this.busy) checkTabs(); }));
     /** What Ctrl+C / Ctrl+X (or Copy / Cut) took: a file or folder, pasted with Ctrl+V or Paste. */
     private Path copied;
     /** Whether {@link #copied} was cut: pasting moves it, and it shows faded until then. */
@@ -213,6 +216,7 @@ public final class FoldersView {
         tabs.setVisible(false);
         tabs.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
             if (!updating) saveState();
+            tree.refresh(); // the open file's row is marked
         });
 
         split.getItems().addAll(treeBox, editorArea);
@@ -242,6 +246,8 @@ public final class FoldersView {
 
         worktreeScan.setCycleCount(javafx.animation.Animation.INDEFINITE);
         worktreeScan.play();
+        diskCheck.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        diskCheck.play();
         ctx.onSaved(() -> { if (showing) Platform.runLater(this::open); });
         ctx.runtime.addListener(new AgentRuntime.Listener() {
             @Override public void agentsChanged() {
@@ -332,7 +338,29 @@ public final class FoldersView {
         tree.setRoot(hidden);
         restoreExpanded(hidden, expanded);
         if (selected != null) select(selected.tree(), selected.absolute());
-        for (FileTab t : fileTabs()) t.checkDisk();
+        checkTabs();
+    }
+
+    /**
+     * Each open file follows the disk; a tab whose file is gone closes, unless it holds edits not yet saved (then it
+     * says so and keeps them).
+     */
+    private void checkTabs() {
+        boolean closed = false;
+        for (FileTab t : fileTabs()) {
+            t.checkDisk();
+            if (t.gone()) {
+                tabs.getTabs().remove(t);
+                closed = true;
+            }
+        }
+        if (closed) tree.refresh();
+    }
+
+    /** The file in the selected tab, or null. */
+    private Path activeFile() {
+        Tab sel = tabs.getSelectionModel().getSelectedItem();
+        return sel instanceof FileTab f ? f.absolute().normalize() : null;
     }
 
     private static String label(FolderTree t) {
@@ -1082,7 +1110,7 @@ public final class FoldersView {
         @Override
         protected void updateItem(Item v, boolean empty) {
             super.updateItem(v, empty);
-            getStyleClass().removeAll("folders-folder", "folders-top", "folders-top-first", "folders-cut");
+            getStyleClass().removeAll("folders-folder", "folders-top", "folders-top-first", "folders-cut", "folders-open");
             setGraphic(null);
             if (empty || v == null) {
                 setText(null);
@@ -1094,6 +1122,7 @@ public final class FoldersView {
             setTooltip(new Tooltip(v.absolute().toString()));
             if (v.folder()) getStyleClass().add("folders-folder");
             if (cutting && v.absolute().equals(copied)) getStyleClass().add("folders-cut");
+            if (!v.folder() && v.absolute().normalize().equals(activeFile())) getStyleClass().add("folders-open");
             if (v.top()) {
                 // Each listed folder starts a section of its own, with a line above all but the first.
                 boolean first = getTreeItem() != null && tree.getRoot().getChildren().indexOf(getTreeItem()) == 0;

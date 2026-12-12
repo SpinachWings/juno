@@ -264,10 +264,16 @@ public final class AgentEditor {
         for (Agent.AgentRule rule : List.copyOf(agent.rules)) {
             Label l = new Label(rule.rule + "  —  " + rule.description);
             l.setMinWidth(0);
-            HBox row = new HBox(8, l, Ui.grow(), Ui.button("Remove", () -> {
+            l.setTooltip(new javafx.scene.control.Tooltip(rule.rule + "\n" + rule.description));
+            // Only the rule's text gives way when the row is narrow; the button keeps its full size.
+            HBox.setHgrow(l, Priority.ALWAYS);
+            l.setMaxWidth(Double.MAX_VALUE);
+            javafx.scene.control.Button remove = Ui.button("Remove", () -> {
                 ctx.runtime.removeRule(agent, rule);
                 fillRules();
-            }));
+            });
+            remove.setMinWidth(javafx.scene.control.Control.USE_PREF_SIZE);
+            HBox row = new HBox(8, l, remove);
             row.setAlignment(Pos.CENTER_LEFT);
             rules.getChildren().add(row);
         }

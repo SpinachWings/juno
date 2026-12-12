@@ -73,6 +73,13 @@ public final class Inbox {
             if (a.status == Agent.Status.PERMISSION) {
                 List<LiveAgent.PendingPermission> perms = l.pendingPermissions();
                 if (perms.isEmpty()) continue;
+                LiveAgent.PendingPermission q = perms.stream().filter(LiveAgent.PendingPermission::question).findFirst()
+                        .orElse(null);
+                if (q != null) { // answered in the pane, where the choices are
+                    String first = q.input.path("questions").path(0).path("question").asText("");
+                    out.add(new Item(a, a.statusText(), "asks: " + first, List.of(go(a))));
+                    continue;
+                }
                 LiveAgent.PendingPermission pp = perms.get(0);
                 Button allow = Ui.primary("Allow once", () -> answer(a, pp, AgentRuntime.Answer.ALLOW_ONCE));
                 Button deny = Ui.button("Deny", () -> answer(a, pp, AgentRuntime.Answer.DENY));

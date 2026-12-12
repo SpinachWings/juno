@@ -11,6 +11,7 @@ All natural-language text Juno sends to agents (design §11).
 | `results/<tool>.md` | Tool results and refusals; one `## <key>` section per message. `common.md` holds shared ones. |
 | `wrappers/<name>.md` | What Juno puts into conversations. Files with `## <key>` sections hold several variants. |
 | `resume-recap.md` | Sent on /resume after an interruption or crash. |
+| `reopen-recap.md` | Sent with the next message when a conversation continues without its Claude Code session (§7.6). |
 
 The first line of `agent.md`, `juno.md`, `tools/*.md`, `results/*.md` and keyed `wrappers/*.md` is a title for people,
 not sent.

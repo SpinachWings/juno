@@ -25,6 +25,8 @@ class PromptsAndCommandsTest {
         String p = AgentPrompts.systemPrompt(bob, "Juno, jim");
         assertTrue(p.startsWith("You are bob,"), p);
         assertTrue(p.contains("Right now you can talk to: Juno, jim."));
+        assertTrue(p.contains("ask with the\n  `AskUserQuestion` tool and wait for the answer"), "agents ask with the card");
+        assertTrue(AgentPrompts.result("request_permission", "skipped", Map.of()).contains("skipped this question"));
         assertFalse(p.contains("{{"));
         Agent juno = new Agent();
         juno.id = Orchestration.JUNO;
@@ -42,12 +44,15 @@ class PromptsAndCommandsTest {
         assertTrue(AgentPrompts.command("checkformergeconflicts", a, "").contains("merge conflicts"));
         assertTrue(AgentPrompts.wrapper("task", Map.of("task", "x", "by_user", false)).startsWith("[Task from Juno]"));
         assertTrue(AgentPrompts.wrapper("link", "opened", Map.of("other", "jim")).contains("jim"));
+        assertTrue(AgentPrompts.wrapper("activate-skill", Map.of("skill", "superpowers:using-superpowers"))
+                .startsWith("[Skill] From this message on, load and follow the `superpowers:using-superpowers` skill"));
     }
 
     @Test
     void theCommandListIsSmall() {
-        assertEquals(List.of("cantalkto", "stoptalkingto", "checkforcomments", "checkformergeconflicts", "stop", "resume",
-                        "login", "logout", "new", "compact", "help", "assign", "report"),
+        assertEquals(List.of("cantalkto", "stoptalkingto", "checkforcomments", "checkformergeconflicts", "activate",
+                        "stop", "resume",
+                        "login", "logout", "clear", "new", "conversations", "compact", "help", "assign", "report"),
                 CommandRegistry.all().stream().map(CommandRegistry.Command::name).toList());
         assertEquals(new PaneCommands.Parsed("assign", "bob fix it"), PaneCommands.parse("/Assign bob fix it"));
     }

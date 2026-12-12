@@ -39,8 +39,10 @@ public final class AboutTab extends ScrollPane {
                 + "below. + New agent adds one next to the pane you used last.");
         bullet("Drag the line between two rows to make the whole row taller or shorter; drag the line between two panes "
                 + "of a row to share its width differently. Drag a pane's top bar onto another pane to swap them.");
-        bullet("Double-click a top bar (or ⤢) to fill the board; Esc restores it. ✕ hides an agent: it keeps running, and "
-                + "the Agents list shows it again.");
+        bullet("Double-click a top bar (or ⤢) to fill the board; Esc restores it. ✕ hides an agent, Juno too: it keeps "
+                + "running, and ☰ Agents list (right of Archived) shows it again. The board always keeps one pane.");
+        bullet("An agent's output stays at the bottom while you're there. Scroll up and it stays where you are while "
+                + "more comes; scroll back down and it follows again.");
         bullet("⋯ (on the pane, or beside the agent in the Agents list) opens the agent's settings: name, colour, folders, model, effort, GitHub/GitLab key, the rules you "
                 + "always allowed, and Archive.");
         bullet("The Inbox lists what waits for you: permission requests, failures and interruptions. The meter at the top "
@@ -50,10 +52,17 @@ public final class AboutTab extends ScrollPane {
         bullet("Type in its pane and press Enter (Shift+Enter for a new line). Typing while it works adds your message to "
                 + "the turn it's in, just as in Claude Code.");
         bullet("It asks for permission exactly when Claude Code would. Answer with Allow once, Always allow for the agent "
-                + "(the rule is shown and can be edited first), or Deny.");
+                + "(the rule is shown and can be edited first), or Deny. Always allow covers every part of a command "
+                + "(cd app && npm test gets a rule for each), so the same command doesn't ask again.");
+        bullet("When it needs you to decide, it stops and shows a card with the choices above the input: pick one (or "
+                + "several where allowed), or type your own answer, then Answer. Skip lets it choose for itself.");
+        bullet("Commands that need a name or a skill take it with or without a space: /cantalktobob is /cantalkto bob, "
+                + "/activatesuperpowers is /activate superpowers.");
         bullet("Its folders: the first is the folder it works in; the others it may also use. Without any, it works in a "
                 + "private empty folder.");
-        bullet("Its skills: every skill pack in Settings → Skills, plus whatever your own Claude Code setup has.");
+        bullet("Its skills: every skill pack in Settings → Skills, plus whatever your own Claude Code setup has. "
+                + "/activate <skill> has it load and follow one from your next message; a pack's name means its entry "
+                + "skill (/activate superpowers).");
 
         section("Statuses");
         GridPane statuses = grid();
@@ -73,7 +82,7 @@ public final class AboutTab extends ScrollPane {
         text("A dot next to an agent's name means something happened in its pane since you last looked.");
 
         section("Juno, the orchestrator");
-        bullet("Juno's pane is always on the board. Ask her in plain words: \"give bob the login bug\", \"how is everyone "
+        bullet("Juno is always there (her pane can be hidden, never removed). Ask her in plain words: \"give bob the login bug\", \"how is everyone "
                 + "doing?\", \"let bob and jim talk\".");
         bullet("Tasks: she writes a self-contained task for an agent; when the agent finishes, its report comes back to her "
                 + "and she sums it up for you. /assign gives a task without spending her tokens.");
@@ -105,7 +114,8 @@ public final class AboutTab extends ScrollPane {
                 + "redoes it. The history lasts while Juno is open. Deleted items are kept so they can come back, and go "
                 + "to your system trash when Juno closes.");
         bullet("Files open in tabs and save themselves. Ctrl + and Ctrl - change the text size, Ctrl 0 resets it. "
-                + "Markdown is formatted; lines changed since the last commit are marked in the margin.");
+                + "Markdown is formatted; lines changed since the last commit are marked in the margin. The open file "
+                + "is marked in the tree; if it's deleted outside Juno, its tab closes.");
         bullet("In a file, Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste, also from the right-click menu. Ctrl+Z and "
                 + "Ctrl+Y undo and redo your edits to the text (moving the cursor isn't a step).");
         bullet("Ctrl+click a name (a class, method or function) to jump to where it's declared, as in IntelliJ.");
@@ -135,6 +145,10 @@ public final class AboutTab extends ScrollPane {
                 + "conversation with a recap.");
         bullet("An agent's Claude Code process is closed after 10 idle minutes (Settings → Claude Code); its next "
                 + "message resumes the conversation.");
+        bullet("/clear empties a pane and nothing else: the agent remembers everything. /new starts a new conversation; "
+                + "/conversations opens an earlier one again. If Claude Code no longer has its memory (it deletes "
+                + "conversations unused for 30 days), it continues with a recap of what was said.");
+        bullet("Long conversations load only their end; \"Show earlier\" above the output loads more.");
         bullet("If Claude Code can't be found or is too old, Settings → Claude Code says so; set its full path there.");
         bullet("If Claude Code isn't signed in (Settings → Claude Code says), type /login in any pane: a browser page "
                 + "opens; paste the code it shows into that pane. It signs in every agent at once.");

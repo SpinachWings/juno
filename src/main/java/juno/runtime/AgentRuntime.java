@@ -304,6 +304,11 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         LiveAgent l = live.get(a.id);
         if (l == null) return;
         if (from.equals("user")) orchestration.fromUser(a);
+        if (from.equals("user") && a.pendingSkill != null) {
+            text = AgentPrompts.wrapper("activate-skill", Map.of("skill", a.pendingSkill)) + "\n\n" + text;
+            a.pendingSkill = null;
+            store.save(a);
+        }
         if (a.turnOpen && l.running()) {
             record(l, new AgentEvent.UserText(text, from));
             l.process.send(provider.userMessage(text));
@@ -345,6 +350,15 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             fail(l, v.message());
             return false;
         }
+        if (a.sessionId != null && !a.sessionId.isBlank() && transcriptGone(a.sessionId)) {
+            // Resuming it would fail on every message ("No conversation found"), /resume included (design §7.6).
+            notice(l, "Claude Code no longer has " + a.name + "'s conversation (it deletes conversations unused for "
+                    + "30 days: its cleanupPeriodDays setting), so this starts a new session with a recap of what "
+                    + "was said.", "warn");
+            a.sessionId = null;
+            a.notices.add(reopenRecap(l.journal.file(), "Claude Code deleted it after 30 days unused"));
+            store.save(a);
+        }
         try {
             List<Path> folders = folders(a);
             Files.createDirectories(folders.get(0));
@@ -368,8 +382,10 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             }
             if (!juno) allowed.addAll(host.readRules(a));
             a.rules.forEach(r -> allowed.add(r.rule));
+            Path permissions = run.resolve("permissions.json");
+            AtomicFiles.writeString(permissions, provider.permissionSettings(allowed, juno ? JUNO_DISALLOWED : List.of()));
             Provider.LaunchSpec spec = new Provider.LaunchSpec(exe, folders.get(0), folders.subList(1, folders.size()),
-                    a.model, a.effort, allowed, juno ? JUNO_DISALLOWED : List.of(), sys, mcpFile, juno, plugins,
+                    a.model, a.effort, permissions, sys, mcpFile, juno, plugins,
                     a.sessionId, a.id, juno ? Map.of() : host.gitEnvironment(a, helper), !juno);
             AgentProcess[] self = new AgentProcess[1];
             l.process = self[0] = AgentProcess.start(provider, spec,
@@ -397,6 +413,84 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
     public boolean pendingRestart(Agent a) {
         LiveAgent l = live.get(a.id);
         return l != null && l.running() && !launchFingerprint(a).equals(l.launched);
+    }
+
+    // ---------------------------------------------------------------- /activate (design §8)
+
+    /**
+     * /activate: queues a skill to load with the next message, or cancels it when it is already queued. A pack name
+     * means its entry skill ({@code using-<pack>}, or the pack's only skill). Returns what the pane says and whether
+     * it was a refusal.
+     */
+    public synchronized ActivateResult activate(Agent a, String query) {
+        if (Orchestration.isJuno(a)) return new ActivateResult("Juno has no skills: /activate is for the other agents.", true);
+        String found = resolveSkill(query);
+        if (found == null || found.startsWith("?")) {
+            String why = found == null ? a.name + " has no skill called " + query.strip() + "."
+                    : found.substring(1);
+            return new ActivateResult(why + " Its skills: " + String.join(", ", activateChoices(a)), true);
+        }
+        if (found.equals(a.pendingSkill)) {
+            a.pendingSkill = null;
+            store.save(a);
+            return new ActivateResult("Cancelled: " + found + " won't be loaded.", false);
+        }
+        a.pendingSkill = found;
+        store.save(a);
+        return new ActivateResult("Queued: " + a.name + " loads " + found + " with your next message. "
+                + "/activate it again to cancel.", false);
+    }
+
+    public record ActivateResult(String text, boolean refused) {}
+
+    /** {@code pack:skill} for a skill or pack name (case, spaces and dashes ignored); "?why" when it's unclear. */
+    private String resolveSkill(String query) {
+        String q = query.strip();
+        String packPart = null;
+        if (q.contains(":")) {
+            packPart = squash(q.substring(0, q.indexOf(':')));
+            q = q.substring(q.indexOf(':') + 1);
+        }
+        String want = squash(q);
+        if (want.isEmpty()) return null;
+        for (SkillPack pack : settings.get().skillPacks) {
+            List<String> names = skills.skillsOf(pack);
+            if (names.isEmpty()) continue;
+            if (packPart != null && !packPart.equals(squash(pack.id)) && !packPart.equals(squash(pack.name))) continue;
+            for (String sk : names) if (squash(sk).equals(want)) return pack.id + ":" + sk;
+            if (packPart == null && (want.equals(squash(pack.id)) || want.equals(squash(pack.name)))) {
+                for (String sk : names) {
+                    if (squash(sk).equals("using" + squash(pack.id)) || squash(sk).equals(squash(pack.id))) {
+                        return pack.id + ":" + sk;
+                    }
+                }
+                if (names.size() == 1) return pack.id + ":" + names.get(0);
+                return "?" + pack.name + " has several skills; name one.";
+            }
+        }
+        return null;
+    }
+
+    private static String squash(String s) {
+        return s.toLowerCase(java.util.Locale.ROOT).replaceAll("[\\s_\\-]", "");
+    }
+
+    /** Whether {@code query} names one of the agent's skills or packs (Juno has none). */
+    public boolean hasSkill(Agent a, String query) {
+        return !Orchestration.isJuno(a) && resolveSkill(query) != null;
+    }
+
+    /** Pack ids and skill names usable with /activate (Juno has none). */
+    public List<String> activateChoices(Agent a) {
+        List<String> out = new ArrayList<>();
+        if (Orchestration.isJuno(a)) return out;
+        for (SkillPack pack : settings.get().skillPacks) {
+            List<String> names = skills.skillsOf(pack);
+            if (names.isEmpty()) continue;
+            out.add(pack.id);
+            for (String sk : names) if (!out.contains(sk)) out.add(sk);
+        }
+        return out;
     }
 
     private List<Provider.SkillSet> skillSets() {
@@ -445,6 +539,8 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             l.lastActivity = System.currentTimeMillis();
             switch (e) {
                 case AgentEvent.SessionStarted s -> {
+                    // The journal records which sessions hold this conversation's memory (design §7.6); not shown.
+                    if (!s.sessionId().equals(a.sessionId)) l.journal.append(s);
                     if (!s.sessionId().equals(a.sessionId) || !a.sessions.contains(s.sessionId())) {
                         a.sessionId = s.sessionId();
                         if (!a.sessions.contains(a.sessionId)) a.sessions.add(a.sessionId);
@@ -648,6 +744,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
     public synchronized String newConversation(Agent a) {
         LiveAgent l = live.get(a.id);
         if (a.turnOpen) return "Not while " + a.name + " is working.";
+        rememberSession(l);
         stopProcess(l);
         a.sessionId = null;
         a.conversationId = newConversationId();
@@ -658,6 +755,144 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         store.save(a);
         listeners.forEach(x -> x.conversationChanged(a));
         return null;
+    }
+
+    /** Whether an earlier conversation's memory is still there to resume (design §7.6). */
+    public enum Memory { KEPT, GONE, NOT_RECORDED }
+
+    /** One of an agent's conversations, for /conversations. */
+    public record ConversationInfo(String id, long started, String firstMessage, long bytes, boolean current,
+                                   Memory memory) {}
+
+    /** /conversations: the agent's conversations, newest first (design §7.6). */
+    public List<ConversationInfo> conversations(Agent a) {
+        LiveAgent l = live.get(a.id);
+        List<ConversationInfo> out = new ArrayList<>();
+        Path dir = home.journalsDir(a.id);
+        List<Path> files = new ArrayList<>();
+        if (Files.isDirectory(dir)) {
+            try (var s = Files.list(dir)) {
+                s.filter(p -> p.getFileName().toString().endsWith(".jsonl")).forEach(files::add);
+            } catch (IOException e) {
+                return out;
+            }
+        }
+        for (Path f : files) {
+            String id = f.getFileName().toString().replaceFirst("\\.jsonl$", "");
+            boolean current = id.equals(a.conversationId);
+            String[] first = {null};
+            long[] started = {0};
+            String last = lastSession(f, line -> {
+                if (started[0] == 0) {
+                    Journal.Entry e = Journal.parse(line);
+                    if (e != null) started[0] = e.at();
+                }
+                if (first[0] == null && Journal.kind(line).equals("user")) {
+                    Journal.Entry e = Journal.parse(line);
+                    if (e != null && e.event() instanceof AgentEvent.UserText u && u.from().equals("user")) {
+                        first[0] = u.text();
+                    }
+                }
+            });
+            if (current && a.sessionId != null && !a.sessionId.isBlank()) last = a.sessionId;
+            Memory m = last == null ? Memory.NOT_RECORDED : transcriptGone(last) ? Memory.GONE : Memory.KEPT;
+            long bytes;
+            try {
+                bytes = Files.size(f);
+            } catch (IOException e) {
+                bytes = 0;
+            }
+            out.add(new ConversationInfo(id, started[0], first[0] == null ? "" : first[0], bytes, current, m));
+        }
+        if (l != null && out.stream().noneMatch(ConversationInfo::current)) {
+            // A new conversation with nothing said yet has no journal file.
+            out.add(new ConversationInfo(a.conversationId, System.currentTimeMillis(), "", 0, true,
+                    a.sessionId == null ? Memory.NOT_RECORDED : Memory.KEPT));
+        }
+        // Newest first: by when each started (ids start with the second they were made, so two can tie).
+        out.sort(java.util.Comparator.comparingLong(ConversationInfo::started).thenComparing(ConversationInfo::id).reversed());
+        return out;
+    }
+
+    /** /conversations → Open: makes an earlier conversation current again (design §7.6). Null if done, else why not. */
+    public synchronized String openConversation(Agent a, String id) {
+        LiveAgent l = live.get(a.id);
+        if (l == null) return null;
+        if (a.turnOpen) return "Not while " + a.name + " is working.";
+        if (id.equals(a.conversationId)) return null;
+        Path file = home.journalsDir(a.id).resolve(id + ".jsonl");
+        if (!Files.isRegularFile(file)) return "That conversation is no longer kept.";
+        rememberSession(l);
+        stopProcess(l);
+        a.conversationId = id;
+        a.awaitingReport = null;
+        String session = lastSession(file, null);
+        a.sessionId = session != null && !transcriptGone(session) ? session : null;
+        loadJournal(l);
+        if (a.sessionId == null) {
+            a.notices.add(reopenRecap(file, session == null ? "it is from before Juno recorded sessions"
+                    : "Claude Code deleted it after 30 days unused"));
+        }
+        setStatus(l, Status.IDLE, "");
+        store.save(a);
+        listeners.forEach(x -> x.conversationChanged(a));
+        notice(l, a.sessionId != null ? "Opened this conversation again; " + a.name + " remembers it."
+                : "Opened this conversation again. Claude Code no longer has it, so the next message starts a new "
+                        + "session with a recap of what was said.", a.sessionId != null ? "dim" : "warn");
+        return null;
+    }
+
+    /** The last session recorded in a journal, or null; {@code each} sees every line on the way. */
+    private static String lastSession(Path journal, java.util.function.Consumer<String> each) {
+        String[] last = {null};
+        Journal.lines(journal, line -> {
+            if (each != null) each.accept(line);
+            if (!Journal.kind(line).equals("session")) return;
+            Journal.Entry e = Journal.parse(line);
+            if (e != null && e.event() instanceof AgentEvent.SessionStarted s) last[0] = s.sessionId();
+        });
+        return last[0];
+    }
+
+    /**
+     * Before leaving a conversation: its journal records the session it ends on, so it can be opened again later
+     * (one from before sessions were recorded, or resumed without a new one, may not have it yet).
+     */
+    private void rememberSession(LiveAgent l) {
+        Agent a = l.agent;
+        if (a.sessionId == null || a.sessionId.isBlank()) return;
+        if (a.sessionId.equals(lastSession(l.journal.file(), null))) return;
+        l.journal.append(new AgentEvent.SessionStarted(a.sessionId, "", ""));
+    }
+
+    /** A recap of a conversation whose session is gone, from its journal (design §7.6); rides with the next message. */
+    private static String reopenRecap(Path journal, String reason) {
+        java.util.ArrayDeque<String> parts = new java.util.ArrayDeque<>();
+        int[] chars = {0};
+        Journal.lines(journal, line -> {
+            String kind = Journal.kind(line);
+            if (!kind.equals("user") && !kind.equals("message")) return;
+            Journal.Entry e = Journal.parse(line);
+            if (e == null) return;
+            String part = switch (e.event()) {
+                case AgentEvent.UserText u when !u.from().equals("notice") && !u.from().equals("recap") ->
+                        (u.from().equals("user") ? "User: " : "From " + u.from() + ": ") + shorten(u.text());
+                case AgentEvent.Message m when m.parent() == null && !m.text().isBlank() -> "You: " + shorten(m.text());
+                default -> null;
+            };
+            if (part == null) return;
+            parts.addLast(part);
+            chars[0] += part.length();
+            while (parts.size() > 1 && chars[0] > RECAP_CHARS) chars[0] -= parts.removeFirst().length();
+        });
+        return AgentPrompts.reopenRecap(reason, parts.isEmpty() ? "(nothing)" : String.join("\n\n", parts));
+    }
+
+    static final int RECAP_CHARS = 12_000;
+
+    private static String shorten(String text) {
+        String t = text.strip();
+        return t.length() <= 800 ? t : t.substring(0, 800) + " …";
     }
 
     /** /compact: Claude Code's own. */
@@ -676,10 +911,12 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         if (l == null) return deny(AgentPrompts.agentGone());
         Agent a = l.agent;
         Path folder = folders(a).get(0);
-        for (Agent.AgentRule r : List.copyOf(a.rules)) {
-            if (PermissionRules.allows(List.of(r.rule), tool, input, folder)) return allow(input);
-        }
-        PermissionRules.Proposal proposal = PermissionRules.propose(tool, input, folder);
+        boolean question = tool.equals(LiveAgent.QUESTION_TOOL);
+        List<String> rules = ruleStrings(a);
+        // Together: each part of a compound command may be allowed by a different rule. A question always waits.
+        if (!question && PermissionRules.allows(rules, tool, input, folder)) return allow(input);
+        PermissionRules.Proposal proposal = question ? new PermissionRules.Proposal("", "a question for you")
+                : PermissionRules.propose(tool, input, folder, rules);
         String id = toolUseId == null || toolUseId.isBlank() ? UUID.randomUUID().toString() : toolUseId;
         LiveAgent.PendingPermission pending = new LiveAgent.PendingPermission(id, tool, input, proposal.rule(),
                 proposal.description());
@@ -688,7 +925,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
                 l.permissions.put(id, pending);
             }
             record(l, new AgentEvent.Permission(id, tool, input.toString(), proposal.rule(), proposal.description(), null));
-            setStatus(l, Status.PERMISSION, tool);
+            setStatus(l, Status.PERMISSION, question ? "a question for you" : tool);
             a.unread = true;
             store.save(a);
         }
@@ -709,25 +946,89 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         if (l == null) return null;
         LiveAgent.PendingPermission pp;
         synchronized (l.permissions) {
-            pp = requestId == null ? l.permissions.values().stream().findFirst().orElse(null) : l.permissions.get(requestId);
+            pp = requestId == null ? l.pendingPermissions().stream().findFirst().orElse(null) : l.permissions.get(requestId);
         }
-        if (pp == null) return "There's no permission request waiting.";
+        if (pp == null || pp.answer.isDone()) return "There's no permission request waiting.";
+        if (pp.question() && answer != Answer.DENY) return a.name + " asked a question: answer it in its pane.";
         String r = rule == null || rule.isBlank() ? pp.proposedRule : rule.strip();
-        if (answer == Answer.ALLOW_AGENT && !PermissionRules.valid(r)) return "`" + r + "` isn't a valid rule.";
+        if (answer == Answer.ALLOW_AGENT && !PermissionRules.validAll(r)) return "`" + r + "` isn't a valid rule.";
         String outcome = switch (answer) {
             case ALLOW_ONCE -> "allowed once";
             case ALLOW_AGENT -> {
-                a.rules.add(new Agent.AgentRule(r, PermissionRules.describe(r)));
+                List<String> have = ruleStrings(a);
+                for (String one : PermissionRules.split(r)) {
+                    if (!have.contains(one)) {
+                        a.rules.add(new Agent.AgentRule(one, PermissionRules.describe(one)));
+                        have.add(one);
+                    }
+                }
                 yield "always allowed for " + a.name + ": " + r;
             }
             case DENY -> "denied";
         };
-        record(l, new AgentEvent.Permission(pp.id, pp.tool, pp.input.toString(), r, PermissionRules.describe(r), outcome));
+        record(l, new AgentEvent.Permission(pp.id, pp.tool, pp.input.toString(), r, PermissionRules.describeAll(r), outcome));
         pp.answer.complete(answer == Answer.DENY
                 ? deny(AgentPrompts.result("request_permission", "denied", Map.of())) : allow(pp.input));
-        if (l.pendingPermissions().size() <= 1 && a.turnOpen) setStatus(l, Status.WORKING, "");
+        if (answer == Answer.ALLOW_AGENT) {
+            // Other requests waiting at the same time (parallel tools, sub-agents) that the new rules now cover.
+            List<String> rules = ruleStrings(a);
+            Path folder = folders(a).get(0);
+            for (LiveAgent.PendingPermission other : l.pendingPermissions()) {
+                if (other == pp || !PermissionRules.allows(rules, other.tool, other.input, folder)) continue;
+                record(l, new AgentEvent.Permission(other.id, other.tool, other.input.toString(), other.proposedRule,
+                        other.proposedDescription, "allowed by a rule for " + a.name));
+                other.answer.complete(allow(other.input));
+            }
+        }
+        if (l.pendingPermissions().isEmpty() && a.turnOpen) setStatus(l, Status.WORKING, "");
         store.save(a);
         return null;
+    }
+
+    /** The question the agent is waiting on (AskUserQuestion), if any. */
+    public LiveAgent.PendingPermission pendingQuestion(Agent a) {
+        LiveAgent l = live.get(a.id);
+        if (l == null) return null;
+        return l.pendingPermissions().stream().filter(LiveAgent.PendingPermission::question).findFirst().orElse(null);
+    }
+
+    /**
+     * Answers an agent's AskUserQuestion (design §7.4): {@code answers} maps each question's text to the chosen
+     * option's label (several joined with ", ") or to what the user typed. Null {@code answers} skips the question.
+     * Returns an error for the pane, or null.
+     */
+    public synchronized String answerQuestion(Agent a, String requestId, Map<String, String> answers) {
+        LiveAgent l = live.get(a.id);
+        LiveAgent.PendingPermission pp = l == null ? null : l.permissions.get(requestId);
+        if (pp == null || !pp.question() || pp.answer.isDone()) return "There's no question waiting.";
+        String outcome;
+        if (answers == null) {
+            outcome = "skipped";
+            pp.answer.complete(deny(AgentPrompts.result("request_permission", "skipped", Map.of())));
+        } else {
+            ObjectNode updated = (ObjectNode) pp.input.deepCopy();
+            ObjectNode out = updated.putObject("answers");
+            List<String> said = new ArrayList<>();
+            for (JsonNode q : pp.input.path("questions")) {
+                String text = q.path("question").asText();
+                String value = answers.getOrDefault(text, "").strip();
+                out.put(text, value);
+                said.add(value);
+            }
+            outcome = "answered: " + String.join(" · ", said);
+            pp.answer.complete(allow(updated));
+        }
+        record(l, new AgentEvent.Permission(pp.id, pp.tool, pp.input.toString(), "", "", outcome));
+        if (l.pendingPermissions().isEmpty() && a.turnOpen) setStatus(l, Status.WORKING, "");
+        store.save(a);
+        return null;
+    }
+
+    /** The agent's "always allow" rules, as strings. */
+    private static List<String> ruleStrings(Agent a) {
+        List<String> out = new ArrayList<>();
+        for (Agent.AgentRule r : List.copyOf(a.rules)) out.add(r.rule.strip());
+        return out;
     }
 
     private void cancelPermissions(LiveAgent l, String why) {
@@ -847,6 +1148,19 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         return null;
     }
 
+    /**
+     * Whether Claude Code has deleted a session's transcript. Only when its {@code projects} folder exists: without it
+     * (a config folder never used, or one Juno can't see) nothing is concluded and the resume is tried.
+     */
+    private boolean transcriptGone(String sessionId) {
+        if (!Files.isDirectory(provider.configFolder().resolve("projects"))) return false;
+        try {
+            return transcripts(sessionId).stream().noneMatch(t -> t.toString().endsWith(".jsonl"));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** Claude Code's files for a session: {@code projects/<project>/<session>.jsonl} and a folder of the same name. */
     private List<Path> transcripts(String sessionId) throws IOException {
         List<Path> out = new ArrayList<>();
@@ -862,12 +1176,14 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
 
     /** The last reply in an archived agent's conversation, for the archive's list; "" if there is none. */
     public String lastReply(Agent archived) {
-        String last = "";
-        for (Journal.Entry e : Journal.read(home.archivedAgentDir(archived.id).resolve("journal")
-                .resolve(archived.conversationId + ".jsonl"))) {
-            if (e.event() instanceof AgentEvent.Message m && m.parent() == null) last = m.text();
-        }
-        return last;
+        String[] last = {""};
+        Journal.lines(home.archivedAgentDir(archived.id).resolve("journal").resolve(archived.conversationId + ".jsonl"),
+                line -> {
+                    if (!Journal.kind(line).equals("message")) return;
+                    Journal.Entry e = Journal.parse(line);
+                    if (e != null && e.event() instanceof AgentEvent.Message m && m.parent() == null) last[0] = m.text();
+                });
+        return last[0];
     }
 
     static void deleteTree(Path dir) throws IOException {
@@ -959,28 +1275,66 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         l.journal.append(e);
         synchronized (l.history) {
             l.history.add(e);
+            if (l.history.size() > 2 * WINDOW) {
+                // Only the end is kept for a pane being built; the journal has the rest (design §7.6).
+                l.history.subList(0, WINDOW).clear();
+                l.hidden += WINDOW;
+            }
         }
         listeners.forEach(x -> x.event(l.agent, e));
     }
 
-    /** Opens the current conversation's journal and rebuilds history and meters from it. */
+    /** Events a pane loads at a time, and at most how much of the journal they may take (design §7.6). */
+    public static final int WINDOW = 1500;
+    static final long WINDOW_BYTES = 4L * 1024 * 1024;
+
+    /**
+     * Opens the current conversation's journal: the end of it (after the last /clear) as history, the meters and last
+     * reply counted over all of it, read a line at a time.
+     */
     private void loadJournal(LiveAgent l) {
         if (l.journal != null) l.journal.close();
         l.journal = new Journal(journalFile(l.agent));
-        synchronized (l.history) {
-            l.history.clear();
-        }
         l.contextTokens = l.conversationTokens = l.lastTurnTokens = l.turnTokens = 0;
         l.conversationCost = l.lastTurnCost = 0;
         l.lastReply = "";
-        for (Journal.Entry e : Journal.read(l.journal.file())) {
-            AgentEvent ev = e.event();
-            synchronized (l.history) {
-                l.history.add(ev);
-            }
-            if (ev instanceof AgentEvent.Usage u) usage(l, u);
-            if (ev instanceof AgentEvent.Message m && m.parent() == null) l.lastReply = m.text();
+        Journal.Tail t = Journal.tail(l.journal.file(), WINDOW, WINDOW_BYTES, true, line -> {
+            String kind = Journal.kind(line);
+            if (!kind.equals("usage") && !kind.equals("message")) return;
+            Journal.Entry e = Journal.parse(line);
+            if (e == null) return;
+            if (e.event() instanceof AgentEvent.Usage u) usage(l, u);
+            if (e.event() instanceof AgentEvent.Message m && m.parent() == null) l.lastReply = m.text();
+        });
+        synchronized (l.history) {
+            l.history.clear();
+            l.history.addAll(t.events());
+            l.hidden = t.hidden();
         }
+    }
+
+    /**
+     * "Show earlier": the last {@code count} events of the current conversation, past any /clear (design §7.6), and
+     * how many come before them.
+     */
+    public Journal.Tail earlier(Agent a, int count) {
+        LiveAgent l = live.get(a.id);
+        if (l == null) return new Journal.Tail(List.of(), 0);
+        long bytes = WINDOW_BYTES * Math.max(1, (count + WINDOW - 1) / WINDOW);
+        return Journal.tail(l.journal.file(), count, bytes, false, null);
+    }
+
+    /** /clear: the pane starts again; the agent and the journal keep everything (design §7.6). */
+    public synchronized String clearPane(Agent a) {
+        LiveAgent l = live.get(a.id);
+        if (l == null) return null;
+        l.journal.append(new AgentEvent.Cleared("user"));
+        synchronized (l.history) {
+            l.hidden += l.history.size() + 1;
+            l.history.clear();
+        }
+        listeners.forEach(x -> x.conversationChanged(a));
+        return null;
     }
 
     /** The agent's folders, first = working folder; a private one under {@code ~/.juno} when it has none (design §3). */

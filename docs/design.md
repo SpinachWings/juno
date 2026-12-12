@@ -34,7 +34,8 @@ packs. Everything a user needs to know is on one About page.
 An agent has a **name**, **colour**, **folders** (the first is its working folder, the rest are added directories, as
 in Claude Code; none: a private empty folder under `~/.juno`), **model** and **effort** (blank = Claude Code's
 default), and optionally a **GitHub key** and a **GitLab key** (§5.3). Juno is an agent too, with the id `juno`: always
-there, can't be hidden, renamed or archived; only her colour, model and effort can be changed.
+there and can't be renamed or archived (never deleted); only her colour, model and effort can be changed. Her pane can
+be hidden like any other (she keeps running, and her row stays first in the agent list).
 
 | Status | Meaning |
 | --- | --- |
@@ -153,15 +154,16 @@ check the repository has a remote, then find the branch's PR/MR with the host's 
 - **⇥** on a pane adds an agent to its right, in its row; **⤓** adds one in a new row below. **+ New agent** adds one to
   the right of the pane used last. Both open the agent editor (§7.5), which can also show a hidden agent instead.
 - Drag a pane's top bar onto another to swap them. Double-click a top bar (or ⤢) to maximise; again or Esc restores.
-  ✕ hides an agent (it keeps running). Juno's pane is always shown. Minimum pane size 320 × 220.
+  ✕ hides an agent (it keeps running), Juno included. The board always shows at least one pane: the last one shown
+  can't be hidden, and if it goes (archived) while Juno is hidden, she comes back. Minimum pane size 320 × 220.
 
 ### 7.2 Top bar, toolbar, inbox
 - **Pane top bar:** status, unread dot, name, first folder (+ how many more) and branch, model · effort; resume, stop,
   ⇥, ⤓, maximise, hide, ⋯ (the agent editor). Each button has a tooltip (resume and stop too while disabled, saying
   when they apply). The agent's colour outlines the pane.
-- **Toolbar:** icon and title, + New agent, **Agents** (the agent list; shown on the board only, its space kept
-  so nothing moves), Board, Folders, PRs, **Archived**, **Inbox**,
-  the **usage meter** (your plan's limits from Claude Code's rate-limit events), Settings.
+- **Toolbar:** icon and title, + New agent, the view tabs Board, Folders, PRs, **Archived**, then **☰ Agents list**
+  (shows or hides the agent list beside the board; shown on the board only; borderless, so it doesn't read as another
+  tab), **Inbox**, the **usage meter** (your plan's limits from Claude Code's rate-limit events), Settings.
 - **Inbox:** permission requests (Allow once / Deny), failures and interruptions (Resume), each with Go to pane. Items
   vanish when answered anywhere.
 - **Agent list:** colour, unread dot, name, status, context %, a show/hide box, ⋯ (the agent editor, as on its pane,
@@ -176,11 +178,41 @@ diffs** ("Updated x with N additions and M removals"). Claude Code's `<system-re
 removed. Everything is selectable and copyable. Context meter under the output: `ctx 46k / 200k · 23%`, amber from
 70 %, red from 90 %, plus last turn and conversation tokens and their API-price estimate.
 
+**Scrolling:** at the bottom, the output stays at the bottom as it grows, with no frame drawn anywhere else. Scrolled
+up (wheel, scroll bar, keys, a selection drag), it stays exactly where it is while output keeps coming, even when a
+block on screen or above it changes (a sub-agent's step, a tool's result); scrolling back to the bottom follows again.
+Only the user's own scrolling changes which of the two it does. How: only the text that changed is replaced (the
+virtual flow behind the output jumps to the start of any replaced paragraph that was on screen), and when scrolled up,
+the top line is kept by its block and line within it and put back at the same pixel offset after each update.
+
 ### 7.4 Permissions
 Agents run in Claude Code's default permission mode with `--permission-prompt-tool`, so they ask exactly when Claude
 Code would ask. The request shows as a card in the pane and in the inbox: **Allow once**, **Always allow for <agent>**
 (the proposed rule — e.g. `Bash(npm install:*)`, `Edit(src/**)` — is editable first; rules are kept per agent, listed
 in its editor with Remove, and passed as allowed tools at its next start), or **Deny**. Juno's own tools never ask.
+- A compound command (`cd app && npm test | tail -5`) is allowed only if every part is, each by any of the agent's
+  rules. So the proposal holds one rule per part not yet allowed, comma-separated (`Bash(cd:*), Bash(npm test:*),
+  Bash(tail:*)`), and saving it covers the whole command: the same command never asks again. (Earlier, only the first
+  part got a rule, so it asked again and saved the same rule again.) Here-document bodies, `\`-continued lines and
+  subshell brackets are read as part of their command, not as commands.
+- **Questions.** An agent that needs a decision asks with Claude Code's `AskUserQuestion` tool, which reaches Juno
+  through the same permission prompt tool, so the agent is stopped until it's answered, as in Claude's own apps.
+  Juno shows a blue card above the input instead of a permission card (a question goes before any permission waiting
+  at the same time): each question with its header, its choices as buttons (one, or any when it allows several; the
+  description on hover), a field for an answer of your own, **Answer** and **Skip**. Text typed in the pane while it
+  waits is the answer too (to each question). The answer goes back as Claude Code's SDK documents it: the input with
+  `answers` added, each question's text → the chosen label (several joined with ", ") or the typed text; Skip denies
+  it with `results/request_permission.md#skipped`. The output shows the question and its choices, then what was
+  chosen; the Inbox lists it with Go to pane only. Rules never answer a question. Agents are told to ask this way and
+  not to carry on meanwhile (`agent.md`; `juno.md` for Juno); asked in plain text, they should end the turn there.
+  Why agents seemed to carry on after asking: a question in plain text doesn't end a turn, so the model (or its
+  sub-agents, which can't use `AskUserQuestion`) could go on calling tools.
+- Variables set in front of a command aren't the command: `CHROME_BIN="/c/Program Files/…" npx ng test` proposes
+  `Bash(npx ng:*)`, and Juno's own check matches it the same way (Claude Code itself may still ask, and then the rule
+  answers). A quoted program (`"C:/Program Files/x.exe" run`) is one word, quotes kept. Rules older versions saved
+  from such commands (`Bash(NAME=…`) never matched anything; they're dropped on load.
+- Saving never adds a rule the agent already has (duplicates saved before are dropped on load), and other requests
+  waiting at the same moment (parallel tools, sub-agents) that the new rules cover are allowed at once.
 
 ### 7.5 Agent editor
 A dialog for creating and editing: name, colour (a colour picker, as in v2: any colour, with v2's palette, Juno's
@@ -190,8 +222,34 @@ key (Manage keys… opens Settings → Keys; the lists update when keys are save
 apply from the next message (the process restarts; never mid-turn). Juno's editor has colour, model, effort and rules.
 
 ### 7.6 Conversations and data
-`/new` starts a new conversation; Juno keeps the journals and logs of the last 10 earlier conversations younger than
-30 days (logs rotate above 5 MB).
+Two things make up a conversation: Juno's **journal** (what the pane shows) and Claude Code's **sessions** (what the
+agent remembers; usually one, more when a session had to be replaced). Each journal records the sessions it used, as
+a `session` line that the pane doesn't show, so Juno knows which memory goes with which pane.
+- **Three commands, three things.** `/clear` empties the pane only: it journals a `cleared` mark, and the pane (and the
+  recap, and what is loaded) starts after the last mark; the agent remembers everything and the journal keeps it all
+  ("Show earlier" brings it back). `/new` starts a new conversation: a new journal and a new session, the old journal
+  kept as an earlier conversation. `/compact` shrinks the session (Claude Code's), and leaves the pane alone.
+- **Earlier conversations** (`/conversations`, not while the agent works): a list of the agent's conversations, newest
+  first, with when it started, its first message, its size and whether its memory is still there. **Open** makes one
+  current again (the one left becomes an earlier one, so nothing is lost): the pane shows it, and its next message
+  resumes its last session when Claude Code still has the transcript. When it doesn't (deleted, below, or a
+  conversation from before sessions were recorded), the next message starts a new session with a recap of what was
+  said (`reopen-recap.md`: the conversation's messages and replies, oldest first, shortened to about 12,000
+  characters), so the agent isn't starting blank. Claude Code's own `/resume` picker needs its interactive screen,
+  which agents over `-p` don't have, so the list is Juno's.
+- **Long conversations stay light.** A pane loads only the end of its journal: the last 1,500 events, at most 4 MB of
+  them, after the last `/clear`. "Show earlier" above the output loads 1,500 more each time (past a `/clear` too).
+  Meters and the last reply are still counted over the whole journal, which is read line by line rather than all at
+  once. While the app runs, the runtime keeps at most twice the window in memory for a pane being built; the pane
+  itself keeps what it shows until `/clear`, `/new`, a switch of conversation or a restart. No prompt to `/new` for
+  size: a long conversation no longer costs more to open.
+- **A conversation Claude Code deleted.** Claude Code deletes transcripts unused for `cleanupPeriodDays` (30 days by
+  default), and resuming one then fails on every message, `/resume` included ("No conversation found with session
+  ID"). Before resuming, Juno checks the transcript is still in Claude Code's `projects` folder; when it isn't, it
+  starts a new session in the same pane with the recap above and says so: the message still goes and the pane keeps
+  its history. With no `projects` folder at all nothing is concluded.
+- **What is kept:** the current conversation always; of the earlier ones, the last 10 younger than 30 days (journal and
+  logs; logs rotate above 5 MB).
 - **Archive** (agent editor) instead of delete: the agent leaves the board, its links go (linked agents are told it
   left), and its state, journals and logs move to `~/.juno/archive/<id>`, still trimmed by the same limits. Its name
   stays taken. The **Archived** tab (toolbar) lists archived agents, newest first, with their folders and last reply:
@@ -210,10 +268,13 @@ skills) — goes to the agent. Typing while an agent works adds the message to i
 | --- | --- | --- |
 | `/cantalkto <name> [message]` / `/stoptalkingto <name>` | agents | §4.1 |
 | `/checkforcomments` / `/checkformergeconflicts` | agents | §6.1 |
+| `/activate <skill> [message]` | agents | Load and follow a skill from the next message (below). |
 | `/stop` | any | Interrupt the current turn; the conversation is kept. |
 | `/resume` | any | Continue an interrupted or failed agent with a recap. |
 | `/login` / `/logout` | any | Sign Claude Code in or out, for every agent (they share its config folder). |
-| `/new` | any | New conversation (Claude Code's `/clear`). |
+| `/clear` | any | Empty the pane; the agent remembers everything (§7.6). |
+| `/new` | any | New conversation: new pane and new session (Claude Code's `/clear`). |
+| `/conversations` | any | Earlier conversations, to open one again (§7.6). |
 | `/compact` | any | Claude Code's `/compact`. |
 | `/help` | any | The commands available there. |
 | `/assign <name> <task>` | Juno | §4.2, without Juno's tokens. |
@@ -226,7 +287,25 @@ is the code the browser page shows, sent to its input and never shown, kept in a
 cancels it. One login at a time. On success the pane says who is signed in; `/resume` carries on with an agent that
 failed for want of it. `/logout` runs `claude auth logout`. Same meaning as in Claude Code, so it isn't confusing.
 
-Autocomplete: `/` lists the commands available, then agent names after the ones that take one. ↑ / ↓ choose; Enter
+**`/activate`** (back from v2): `/activate brainstorming` queues that skill for your next message, which goes with a
+line asking the agent to load and follow it (`wrappers/activate-skill.md`; the skill as Claude Code names it,
+`superpowers:brainstorming`). A pack's name means its entry skill: `using-<pack>` (`/activate superpowers` →
+`using-superpowers`), else a skill named like the pack, else its only skill. Case, spaces and dashes don't matter, and
+`pack:skill` picks one pack's. Typed again, it cancels. Text after the skill is sent at once with it
+(`/activate brainstorming a cache for the API`). Juno has no skills.
+
+**With or without a space:** every command that needs something after it (`/cantalkto`, `/stoptalkingto`, `/assign`,
+`/report`, `/activate`) takes it either way: `/cantalktobob` is `/cantalkto bob`, `/reportall` is `/report all`,
+`/activatesuperpowers` is `/activate superpowers` (as in v2). The joined form counts only when what follows really is
+an agent's name (case ignored; names with spaces too) or one of the agent's skills or packs, so a Claude Code command
+of yours that happens to start the same way (`/reportbug`, `/assignee`) still goes to the agent as typed. The one
+clash left: your own command named exactly like a command plus an agent's name (`/reportbob` with an agent bob) is
+taken as Juno's; add a space to it, or rename it. Commands with nothing after them (`/stop`, `/new`…) and the PR
+commands (whose text after them is optional) are only matched whole. Autocomplete offers names and skills in both
+forms.
+
+Autocomplete: `/` lists the commands available, then agent names after the ones that take one (skill and pack names
+after `/activate`). ↑ / ↓ choose; Enter
 on something complete (`/resume`, `/report all`, `/cantalkto jim`) sends it at once, Enter on one that still needs
 more (`/assign` → a name) fills it in; Tab only fills in; Esc closes the list. (While the list shows, JavaFX hands
 these keys to the list's popup rather than the input, so the list answers them too.)
@@ -262,7 +341,11 @@ these keys to the list's popup rather than the input, so the list answers them t
 - **Editor:** tabs, autosave (0.7 s after typing, Ctrl+S, on leaving), a scrollbar, Ctrl + / Ctrl − / Ctrl 0 and
   Ctrl+wheel for the text size (remembered). Markdown files are formatted (headings, emphasis, code, quotes, lists,
   links). A margin marks lines added (green) or changed (blue) since the last commit, and where lines were deleted
-  (red). A file changed on disk is never overwritten unasked.
+  (red). A file changed on disk is never overwritten unasked. Open files are looked at every two seconds (and on any
+  refresh): a file deleted outside Juno (an agent, Explorer) closes its tab, unless the tab has unsaved edits, which
+  then stay with a notice. Deleting in the tree closes its tabs at once.
+- **The open file** (the selected tab) is marked in the tree: a blue bar and text, on its row in every listed folder
+  that shows it. Folders are never opened to show it.
 - **Editing a file:** Ctrl+X / Ctrl+C / Ctrl+V, and a right-click menu: Cut and Copy on a selection (right-clicking
   on it keeps it), Paste anywhere (right-clicking elsewhere puts the caret there first), Select all. The clipboard
   holds plain text (RichTextFX's own styled copy can't be read back on current JavaFX, so its paste did nothing).
@@ -282,12 +365,18 @@ these keys to the list's popup rather than the input, so the list answers them t
 - Juno runs `claude -p --input-format stream-json --output-format stream-json --verbose --forward-subagent-text` per
   agent, writes messages to stdin and parses events from stdout (the protocol of Anthropic's Agent SDKs). On Windows,
   npm-installed CLIs go through `cmd.exe /c`.
-- Per launch: `--model`, `--effort` (when set), `--add-dir` for every folder after the first, `--allowedTools` (Juno's
-  tools the agent may call, the host's read-only tools, the agent's always-allowed rules), `--append-system-prompt-file`
+- Per launch: `--model`, `--effort` (when set), `--add-dir` for every folder after the first, `--settings <run>/permissions.json`
+  (`permissions.allow`: Juno's tools the agent may call, the host's read-only tools, the agent's always-allowed rules;
+  `permissions.deny`: Juno's refused tools), `--append-system-prompt-file`
   (§11), `--mcp-config` (Juno's server and the host proxy), `--permission-prompt-tool`, `--plugin-dir` (skill packs),
   `--chrome` (Claude in Chrome), `--resume <session>`; environment `JUNO_AGENT_ID` and the git settings of §5.3.
   Agents also get your own MCP servers; **Juno** gets `--strict-mcp-config`, no skills, no Chrome, no host servers, and
-  `Bash`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit` disallowed.
+  `Bash`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit` denied (checked: denied tools leave the tool list).
+- **Rules go in a file, never on the command line.** They used to be one `--allowedTools` argument. Java on Windows
+  doesn't escape a `"` inside an argument, so a rule with a quote in it (`Bash(CHROME_BIN="/c/Program:*)`) merged every
+  later argument into it: the agent started with no `--mcp-config`, `--permission-prompt-tool`, `--chrome` or
+  `--resume`, so a new conversation with no Juno, where everything needing approval was refused ("This command requires
+  approval") with no card.
 - **Version check:** a minimum Claude Code version (2.1.314, the one the flags were verified with); missing or older →
   a clear message, a banner in the main window, and agents fail to start with the same message.
 - A `Provider` interface holds everything CLI-specific, so another CLI could be added.
@@ -341,10 +430,23 @@ collapse, text size, git margin, the worktree switcher, Ctrl+click, cut, copy an
 beside the files, change-on-disk conflicts, and a listed folder inside another: refresh keeps its own selection, and
 a cut and paste inside the outer one keeps a tab opened from the inner one); the file editor with real key presses
 and clicks (Ctrl+X/C/V, the right-click menu, undo and redo of typing, cut, paste and Delete only, nothing to undo
-right after opening).
+right after opening); the output's scrolling with the real mouse wheel (no frame off the bottom while following, the
+top line kept while scrolled up as blocks above and on screen change; the old code failed both); the open file marked
+in the tree, and a tab closing when its file is deleted outside Juno; full-width Remove buttons beside a long rule.
+Unit tests: rules proposed for every part of a compound command (cd, pipes, here-documents, continued lines,
+subshells), no duplicate rules, one "always allow" answering other waiting requests, `/activate`, hiding Juno,
+commands with or without a space, and questions (answers in the SDK's shape, typed answers, Skip, rules never
+answering). The question card in the real window (choices clicked, Answer sent the right answers back); the file
+tab's tooltip showing its path. Rules passed in a settings file (a quoted rule stays one value; the real CLI drops denied
+tools from its list); variables in front of a command. A deleted transcript starting a fresh session with a recap (fake CLI). `/clear` (pane only, same session, kept after a restart), a long journal loading only its end with the meters counted over all of it, "Show earlier", and `/conversations` (sessions recorded per conversation, opening one resumes its own session, or sends the recap when Claude Code no longer has it), with a fake CLI and in the real window.
 
 **Still to verify:**
 - v3 agents against the real Claude Code (the scratch config's login had expired at the time of writing).
+  Including: that `AskUserQuestion` reaches `--permission-prompt-tool` in `-p` mode and takes the answers as the SDK
+  documents (the SDK's `canUseTool` gets it; the prompt tool is expected to behave the same), and that agents follow
+  the prompt and stop at their question; and that "always allow" stops repeat prompts with real commands, with the
+  rules now in a `--settings` file (that the CLI reads the file and applies `deny` was checked; `allow` needs a
+  signed-in run).
 - `/login` signing in for real (the browser page, its code pasted in a pane). Checked so far: what `claude auth login`
   prints and that it waits for a code, and `claude auth status --json` on a config folder that isn't signed in.
 - The PR commands' new steps (remote check, `gh` / `glab`, asking for the link or the branch) against a real host.

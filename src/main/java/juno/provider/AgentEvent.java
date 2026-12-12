@@ -27,6 +27,7 @@ import java.util.Map;
         @JsonSubTypes.Type(value = AgentEvent.Notice.class, name = "notice"),
         @JsonSubTypes.Type(value = AgentEvent.Permission.class, name = "permission"),
         @JsonSubTypes.Type(value = AgentEvent.Exited.class, name = "exited"),
+        @JsonSubTypes.Type(value = AgentEvent.Cleared.class, name = "cleared"),
 })
 public sealed interface AgentEvent {
 
@@ -85,4 +86,7 @@ public sealed interface AgentEvent {
                       String answer) implements AgentEvent {}
 
     record Exited(int code, String detail) implements AgentEvent {}
+
+    /** /clear: the pane starts again after this mark; the agent and the journal keep everything (design §7.6). */
+    record Cleared(String by) implements AgentEvent {}
 }

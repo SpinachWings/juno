@@ -68,6 +68,12 @@ public final class AgentPane {
     private boolean embedded;
     private String shownPermission;
     private final AgentRuntime.Listener listener;
+    /** "Show earlier" above the output, while the pane leaves out the start of the conversation (design §7.6). */
+    private final Label earlierText = new Label();
+    private final HBox earlier;
+    /** How many events the output holds from the journal's end, and how many come before them. */
+    private int loaded;
+    private int hidden;
 
     public AgentPane(AppContext ctx, Agent agent, PaneHost host) {
         this.ctx = ctx;
@@ -102,11 +108,9 @@ public final class AgentPane {
         Ui.withTip(hide, "Hide this pane. " + agent.name + " keeps running; show it again from the agent list.");
         Ui.withTip(maximise, "Maximise: this pane fills the whole board for a while, the others stay where they "
                 + "were. Click again, double-click the bar or press Esc to put the board back.");
-        top = new HBox(6, status, unread, name, where, Ui.grow(), modelLabel, resumeHolder, stopHolder, right, down, maximise);
-        if (!juno) top.getChildren().add(hide); // Juno is always on the board (design §3)
-        top.getChildren().add(edit);
-        boardOnly.addAll(List.of(right, down, maximise));
-        if (!juno) boardOnly.add(hide);
+        top = new HBox(6, status, unread, name, where, Ui.grow(), modelLabel, resumeHolder, stopHolder, right, down,
+                maximise, hide, edit);
+        boardOnly.addAll(List.of(right, down, maximise, hide));
         top.setAlignment(Pos.CENTER_LEFT);
         top.getStyleClass().add("pane-top");
         top.setOnMouseClicked(e -> {
@@ -121,6 +125,17 @@ public final class AgentPane {
         HBox meters = new HBox(14, contacts, Ui.grow(), turnInfo, context);
         meters.setAlignment(Pos.CENTER_LEFT);
         meters.getStyleClass().add("pane-meters");
+
+        earlierText.getStyleClass().add("dim");
+        earlierText.setMinWidth(0);
+        Button showEarlier = Ui.button("Show earlier", this::showEarlier);
+        Ui.withTip(showEarlier, "Load " + AgentRuntime.WINDOW + " more events of this conversation from its journal "
+                + "(past a /clear too). Long conversations load only their end, to keep Juno light.");
+        earlier = new HBox(8, earlierText, Ui.grow(), showEarlier);
+        earlier.setAlignment(Pos.CENTER_LEFT);
+        earlier.getStyleClass().add("pane-earlier");
+        earlier.managedProperty().bind(earlier.visibleProperty());
+        earlier.setVisible(false);
 
         input.setPromptText("Message " + agent.name + " — / for commands");
         input.setWrapText(true);
@@ -149,20 +164,23 @@ public final class AgentPane {
         VBox bottom = new VBox(6, cardScroll, meters, input);
         bottom.getStyleClass().add("pane-bottom");
         root.setTop(top);
-        root.setCenter(new StackPane(output.node()));
+        StackPane outputHolder = new StackPane(output.node());
+        VBox.setVgrow(outputHolder, Priority.ALWAYS);
+        root.setCenter(new VBox(earlier, outputHolder));
         root.setBottom(bottom);
         root.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> host.used(agent.id));
         root.setMinSize(MIN_WIDTH, MIN_HEIGHT);
         root.getStyleClass().add("agent-pane");
 
         LiveAgent l = runtime.live(agent.id);
-        if (l != null) output.addAll(l.history());
+        if (l != null) show(l.view());
         listener = new AgentRuntime.Listener() {
             @Override public void changed(Agent a) { if (a == agent) Platform.runLater(AgentPane.this::refresh); }
 
             @Override public void event(Agent a, AgentEvent e) {
                 if (a == agent) Platform.runLater(() -> {
                     output.add(e);
+                    loaded++;
                     refresh();
                 });
             }
@@ -176,10 +194,9 @@ public final class AgentPane {
                 LiveAgent now = runtime.live(agent.id);
                 if (now == null) return;
                 // The new conversation as it is now; events after this arrive through event() in order.
-                List<AgentEvent> history = now.history();
+                juno.runtime.Journal.Tail view = now.view();
                 Platform.runLater(() -> {
-                    output.clear();
-                    output.addAll(history);
+                    show(view);
                     refresh();
                 });
             }
@@ -345,12 +362,85 @@ public final class AgentPane {
     }
 
     private void refreshCards(LiveAgent l) {
-        List<LiveAgent.PendingPermission> perms = l.pendingPermissions();
+        List<LiveAgent.PendingPermission> perms = new ArrayList<>(l.pendingPermissions());
+        perms.sort(java.util.Comparator.comparing(p -> !p.question())); // a question first: the agent is stopped on it
         String permId = perms.isEmpty() ? null : perms.get(0).id;
         if (java.util.Objects.equals(permId, shownPermission)) return;
         shownPermission = permId;
         cards.getChildren().clear();
-        if (permId != null) cards.getChildren().add(permissionCard(perms.get(0)));
+        if (permId != null) {
+            LiveAgent.PendingPermission pp = perms.get(0);
+            cards.getChildren().add(pp.question() ? questionCard(pp) : permissionCard(pp));
+        }
+    }
+
+    /**
+     * An AskUserQuestion as Claude's own apps show it (design §7.4): each question with its choices (one, or several
+     * when it allows), a field for an answer of your own, Answer and Skip. The agent waits until then.
+     */
+    private VBox questionCard(LiveAgent.PendingPermission pp) {
+        Label title = new Label("❓ " + agent.name + " asks you to decide");
+        title.getStyleClass().add("card-title");
+        VBox card = new VBox(8, title);
+        List<java.util.function.Supplier<String>> picks = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        Button send = Ui.primary("Answer", () -> { });
+        Runnable check = () -> send.setDisable(picks.stream().anyMatch(s -> s.get().isBlank()));
+        for (var q : pp.input.path("questions")) {
+            String text = q.path("question").asText();
+            texts.add(text);
+            boolean multi = q.path("multiSelect").asBoolean(false);
+            Label head = Ui.dim(q.path("header").asText("") + (multi ? "  ·  choose any" : ""));
+            Label question = new Label(text);
+            question.setWrapText(true);
+            question.getStyleClass().add("question-text");
+            javafx.scene.layout.FlowPane options = new javafx.scene.layout.FlowPane(6, 6);
+            javafx.scene.control.ToggleGroup group = multi ? null : new javafx.scene.control.ToggleGroup();
+            List<javafx.scene.control.ToggleButton> buttons = new ArrayList<>();
+            TextField own = new TextField();
+            own.setPromptText("Or type your own answer");
+            for (var o : q.path("options")) {
+                javafx.scene.control.ToggleButton b = new javafx.scene.control.ToggleButton(o.path("label").asText());
+                b.getStyleClass().add("question-option");
+                String desc = o.path("description").asText("");
+                if (!desc.isBlank()) Ui.withTip(b, desc);
+                if (group != null) b.setToggleGroup(group);
+                b.selectedProperty().addListener((obs, was, is) -> {
+                    if (is) own.clear();
+                    check.run();
+                });
+                buttons.add(b);
+                options.getChildren().add(b);
+            }
+            own.textProperty().addListener((obs, was, is) -> {
+                if (!is.isBlank()) buttons.forEach(b -> b.setSelected(false));
+                check.run();
+            });
+            own.setOnAction(e -> { if (!send.isDisable()) send.fire(); });
+            picks.add(() -> {
+                if (!own.getText().isBlank()) return own.getText().strip();
+                return String.join(", ", buttons.stream().filter(javafx.scene.control.ToggleButton::isSelected)
+                        .map(javafx.scene.control.ToggleButton::getText).toList());
+            });
+            card.getChildren().add(new VBox(4, head, question, options, own));
+        }
+        send.setOnAction(e -> {
+            java.util.Map<String, String> answers = new java.util.LinkedHashMap<>();
+            for (int i = 0; i < texts.size(); i++) answers.put(texts.get(i), picks.get(i).get());
+            questionAnswered(pp, answers);
+        });
+        check.run();
+        Button skip = Ui.button("Skip", () -> questionAnswered(pp, null));
+        Ui.withTip(skip, "Don't choose: " + agent.name + " is told you skipped it and carries on with its own judgement.");
+        card.getChildren().add(new HBox(8, send, Ui.grow(), skip));
+        card.getStyleClass().addAll("card-permission", "card-question");
+        return card;
+    }
+
+    private void questionAnswered(LiveAgent.PendingPermission pp, java.util.Map<String, String> answers) {
+        String err = runtime.answerQuestion(agent, pp.id, answers);
+        if (err != null) runtime.say(agent, err, "warn");
+        input.requestFocus();
     }
 
     /** Allow once, always allow (with the rule editable first), or deny (design §7.4). */
@@ -364,7 +454,7 @@ public final class AgentPane {
         HBox.setHgrow(rule, Priority.ALWAYS);
         Label desc = Ui.dim("= " + pp.proposedDescription);
         rule.textProperty().addListener((o, a, b) -> desc.setText(
-                PermissionRules.valid(b) ? "= " + PermissionRules.describe(b) : "not a valid rule"));
+                PermissionRules.validAll(b) ? "= " + PermissionRules.describeAll(b) : "not a valid rule"));
         Button once = Ui.primary("Allow once", () -> answer(pp, AgentRuntime.Answer.ALLOW_ONCE, null));
         Button always = Ui.button("Always allow for " + agent.name, () -> answer(pp, AgentRuntime.Answer.ALLOW_AGENT, rule.getText()));
         Button deny = Ui.button("Deny", () -> answer(pp, AgentRuntime.Answer.DENY, null));
@@ -408,6 +498,11 @@ public final class AgentPane {
             case PaneCommands.Outcome.Sent s -> { }
             case PaneCommands.Outcome.Said s -> { if (!s.text().isEmpty()) runtime.say(agent, s.text(), s.level()); }
             case PaneCommands.Outcome.Help h -> runtime.say(agent, help(h.commands()), "info");
+            case PaneCommands.Outcome.Conversations c -> {
+                input.clear();
+                ConversationsWindow.show(runtime, agent, root.getScene() == null ? null : root.getScene().getWindow());
+                return;
+            }
         }
         input.clear();
         runtime.markRead(agent);
@@ -434,7 +529,23 @@ public final class AgentPane {
                         n -> runtime.byName(n).map(Agent::statusText).orElse(""));
             }
         }
+        if (lower.startsWith("/activate ") && !lower.matches("/activate\\s+\\S+\\s.*")) {
+            return Autocomplete.after(typed, "/activate ", runtime.activateChoices(agent), "", s -> "skill");
+        }
         if (typed.contains(" ")) return List.of();
+        // Joined to the command (/cantalktobob, /activatesuperpowers): the same choices, without the space.
+        for (String c : List.of("stoptalkingto", "cantalkto", "activate", "assign", "report")) {
+            if (!lower.startsWith("/" + c) || lower.length() == c.length() + 1) continue;
+            if (c.equals("activate")) {
+                return Autocomplete.after(typed, typed.substring(0, c.length() + 1), runtime.activateChoices(agent), "",
+                        s -> "skill");
+            }
+            List<String> choices = new ArrayList<>(names);
+            if (c.equals("report")) choices.add("all");
+            List<Autocomplete.Item> joined = Autocomplete.after(typed, typed.substring(0, c.length() + 1), choices,
+                    c.equals("assign") ? " " : "", n -> runtime.byName(n).map(Agent::statusText).orElse(""));
+            if (!joined.isEmpty()) return joined;
+        }
         List<Autocomplete.Item> out = new ArrayList<>();
         String q = lower.substring(1);
         for (CommandRegistry.Command c : commands.available(agent)) {
@@ -443,6 +554,21 @@ public final class AgentPane {
             out.add(new Autocomplete.Item("/" + c.name() + (takesArgs ? " " : ""), c.usage(), c.description()));
         }
         return out;
+    }
+
+    /** Replaces the output with {@code view}: the end of the conversation, and how many events come before it. */
+    private void show(juno.runtime.Journal.Tail view) {
+        output.clear();
+        output.addAll(view.events());
+        loaded = view.events().size();
+        hidden = view.hidden();
+        earlierText.setText(hidden == 1 ? "1 earlier event isn't shown." : hidden + " earlier events aren't shown.");
+        earlier.setVisible(hidden > 0);
+    }
+
+    /** "Show earlier": the output again with {@link AgentRuntime#WINDOW} more events before what it shows. */
+    private void showEarlier() {
+        show(runtime.earlier(agent, loaded + AgentRuntime.WINDOW));
     }
 
     private void resume() {

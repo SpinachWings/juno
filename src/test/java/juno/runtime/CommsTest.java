@@ -150,6 +150,56 @@ class CommsTest {
     }
 
     @Test
+    void commandsTakeTheirArgumentWithOrWithoutASpace() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            new juno.skills.SkillLibrary(t.home).refreshBundled(t.settings);
+            Agent bob = t.agent("bob");
+            Agent reviewer = t.agent("code reviewer");
+            PaneCommands pc = new PaneCommands(t.rt);
+            assertEquals(new PaneCommands.Parsed("cantalkto", "code reviewer hi"),
+                    pc.glued(bob, "/cantalktocode reviewer hi"));
+            assertEquals(new PaneCommands.Parsed("report", "all"), pc.glued(bob, "/reportall"));
+            assertEquals(new PaneCommands.Parsed("assign", "Bob fix the login"),
+                    pc.glued(bob, "/assignBob fix the login"), "case of the name doesn't matter");
+            assertEquals(new PaneCommands.Parsed("activate", "superpowers"),
+                    pc.glued(bob, "/activatesuperpowers"));
+            // Not followed by a name or skill: someone's own Claude Code command, left alone.
+            assertEquals(new PaneCommands.Parsed("reportbug", "now"), pc.glued(bob, "/reportbug now"));
+            assertEquals(new PaneCommands.Parsed("activatenosuch", ""), pc.glued(bob, "/activatenosuch"));
+
+            pc.handle(bob, "/cantalktocode reviewer");
+            assertTrue(t.rt.orchestration().linked(bob, reviewer));
+            pc.handle(bob, "/stoptalkingtocode reviewer");
+            assertFalse(t.rt.orchestration().linked(bob, reviewer));
+            pc.handle(bob, "/reportbug now");
+            waitUntil(() -> logged(t, bob, "/reportbug now"));
+        }
+    }
+
+    @Test
+    void activateQueuesASkillForTheNextMessage() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            new juno.skills.SkillLibrary(t.home).refreshBundled(t.settings);
+            Agent bob = t.agent("bob");
+            PaneCommands pc = new PaneCommands(t.rt);
+            assertTrue(pc.handle(bob, "/activate superpowers") instanceof PaneCommands.Outcome.Said s
+                    && s.text().startsWith("Queued: bob loads superpowers:using-superpowers"));
+            assertTrue(pc.handle(bob, "/activate Superpowers") instanceof PaneCommands.Outcome.Said s
+                    && s.text().startsWith("Cancelled"), "repeating cancels");
+            pc.handle(bob, "/activatebrainstorming");
+            assertEquals("superpowers:brainstorming", bob.pendingSkill, "v2's spelling works too");
+            pc.handle(bob, "let's design the cache");
+            waitUntil(() -> logged(t, bob, "load and follow the `superpowers:brainstorming` skill"));
+            assertTrue(logged(t, bob, "let's design the cache"));
+            assertEquals(null, bob.pendingSkill, "only for one message");
+            assertTrue(pc.handle(bob, "/activate nosuch") instanceof PaneCommands.Outcome.Said s
+                    && s.level().equals("warn") && s.text().contains("no skill called nosuch"));
+            assertTrue(pc.handle(t.rt.juno(), "/activate superpowers") instanceof PaneCommands.Outcome.Said s
+                    && s.text().startsWith("Juno has no skills"));
+        }
+    }
+
+    @Test
     void aWrongCodeOrStopEndsTheLogin() throws Exception {
         try (TestRuntime t = new TestRuntime(dir)) {
             Agent bob = t.agent("bob");

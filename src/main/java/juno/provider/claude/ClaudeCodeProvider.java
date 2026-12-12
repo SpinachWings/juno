@@ -107,14 +107,7 @@ public final class ClaudeCodeProvider implements Provider {
                 "--forward-subagent-text"));
         if (notBlank(s.model())) c.addAll(List.of("--model", s.model()));
         if (notBlank(s.effort())) c.addAll(List.of("--effort", s.effort()));
-        if (!s.allowedTools().isEmpty()) {
-            c.add("--allowedTools");
-            c.add(String.join(",", s.allowedTools()));
-        }
-        if (!s.disallowedTools().isEmpty()) {
-            c.add("--disallowedTools");
-            c.add(String.join(",", s.disallowedTools()));
-        }
+        if (s.permissionsFile() != null) c.addAll(List.of("--settings", s.permissionsFile().toString()));
         if (s.systemPromptFile() != null) {
             c.addAll(List.of("--append-system-prompt-file", s.systemPromptFile().toString()));
         }
@@ -175,6 +168,16 @@ public final class ClaudeCodeProvider implements Provider {
             s.put("url", url);
             s.putObject("headers").put("Authorization", "Bearer " + token);
         });
+        return root.toPrettyString();
+    }
+
+    /** Claude Code's settings format; it adds these to the user's own settings for this process only. */
+    @Override
+    public String permissionSettings(List<String> allow, List<String> deny) {
+        ObjectNode root = Json.MAPPER.createObjectNode();
+        ObjectNode p = root.putObject("permissions");
+        allow.forEach(p.putArray("allow")::add);
+        deny.forEach(p.putArray("deny")::add);
         return root.toPrettyString();
     }
 

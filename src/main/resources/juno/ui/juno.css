@@ -63,6 +63,13 @@
     -fx-background-radius: 0; -fx-border-radius: 0; -fx-text-fill: -juno-dim; -fx-padding: 5 14 5 14;
 }
 .toggle-button:selected { -fx-border-color: -juno-blue; -fx-text-fill: -juno-blue; -fx-background-color: -juno-panel; }
+/* Shows or hides the agent list beside the board: not a view tab, so no border, like a link. */
+.toggle-button.panel-toggle, .toggle-button.panel-toggle:selected {
+    -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 5 6 5 6;
+}
+.toggle-button.panel-toggle { -fx-text-fill: -juno-dim; }
+.toggle-button.panel-toggle:selected { -fx-text-fill: -juno-text; }
+.toggle-button.panel-toggle:hover { -fx-text-fill: -juno-blue; -fx-underline: true; }
 
 .text-field, .text-area, .password-field, .combo-box-base, .spinner {
     -fx-background-color: -juno-panel;
@@ -156,8 +163,16 @@
 .meter-text.warn, .meter.warn { -fx-text-fill: -juno-warn; }
 .meter-text.bad, .meter.bad { -fx-text-fill: -juno-bad; }
 .pane-input { -fx-font-size: 13px; }
+.pane-earlier { -fx-padding: 4 8 4 8; -fx-border-color: transparent transparent -juno-line transparent; }
+.pane-earlier .label { -fx-font-size: 12px; }
 .card-permission { -fx-background-color: -juno-warn-bg; -fx-border-color: -juno-warn; -fx-padding: 8; }
 .card-title { -fx-text-fill: -juno-warn; }
+/* An agent's question (AskUserQuestion): blue rather than a permission's amber. */
+.card-permission.card-question { -fx-background-color: -juno-panel; -fx-border-color: -juno-blue; }
+.card-question .card-title { -fx-text-fill: -juno-blue; }
+.question-text { -fx-text-fill: -juno-bright; }
+.toggle-button.question-option { -fx-text-fill: -juno-text; }
+.toggle-button.question-option:selected { -fx-text-fill: -juno-blue; }
 .autocomplete { -fx-background-color: -juno-raised; -fx-border-color: -juno-blue; }
 .autocomplete .list-cell { -fx-padding: 3 8 3 8; }
 .ac-name { -fx-text-fill: -juno-blue; }
@@ -245,6 +260,12 @@
 .folders-tree .tree-cell:filled:selected { -fx-background-color: -juno-select; -fx-text-fill: -juno-bright; }
 .folders-tree .tree-cell.folders-folder { -fx-text-fill: -juno-magenta; }
 .folders-tree .tree-cell.folders-cut { -fx-opacity: 0.45; }
+/* The file open in the editor, in every listed folder that shows it. */
+.folders-tree .tree-cell.folders-open {
+    -fx-background-color: -juno-raised; -fx-text-fill: -juno-blue;
+    -fx-border-color: -juno-blue; -fx-border-width: 0 0 0 2;
+}
+.folders-tree .tree-cell.folders-open:selected { -fx-background-color: -juno-select; -fx-text-fill: -juno-bright; }
 .folders-tree .tree-cell.folders-top, .folders-tree .tree-cell.folders-top-first {
     -fx-text-fill: -juno-blue; -fx-font-family: "VT323", "Consolas", monospace; -fx-font-size: 18px; -fx-padding: 6 4 4 4;
 }
