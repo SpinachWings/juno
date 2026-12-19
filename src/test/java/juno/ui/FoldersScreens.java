@@ -10,6 +10,8 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -137,6 +139,53 @@ public final class FoldersScreens {
             }
         });
         System.out.println("tab tooltip is the file's path: " + notes.resolve("todo.txt").toString().equals(tip[0]));
+
+        // Ctrl+F in the open file (todo.txt): a find bar, "n of m", Enter goes to the next match.
+        run(() -> editor().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.F, false, true, false, false)));
+        javafx.scene.control.TextField[] fileFind = new javafx.scene.control.TextField[1];
+        String[] count = new String[2];
+        run(() -> {
+            for (Node x : window.root().lookupAll(".find-bar")) {
+                if (x.isVisible() && showing(x) && x instanceof javafx.scene.layout.HBox bar) {
+                    fileFind[0] = (javafx.scene.control.TextField) bar.getChildren().get(0);
+                }
+            }
+            fileFind[0].setText("e");
+            count[0] = ((javafx.scene.control.Label) ((javafx.scene.layout.HBox) fileFind[0].getParent()).getChildren().get(4)).getText();
+            fileFind[0].fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false));
+            count[1] = ((javafx.scene.control.Label) ((javafx.scene.layout.HBox) fileFind[0].getParent()).getChildren().get(4)).getText();
+        });
+        System.out.println("Ctrl+F in a file finds every match: " + "1 of 3".equals(count[0]) + " (" + count[0]
+                + "); Enter goes to the next: " + "2 of 3".equals(count[1]) + "; selected: \"" + editorSelection() + "\"");
+        shot("05b-find-in-file");
+        run(() -> fileFind[0].fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ESCAPE, false, false, false, false)));
+
+        // Ctrl+F in the tree: names searched only inside the listed folder of the selected row.
+        run(() -> tree().getSelectionModel().select(find(tree().getRoot(), notes.resolve("todo.txt"))));
+        run(() -> tree().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.F, false, true, false, false)));
+        run(() -> ((javafx.scene.control.TextField) window.root().lookup(".find-field")).setText("a"));
+        Thread.sleep(1000);
+        List<String> found = new ArrayList<>();
+        run(() -> {
+            for (Node x : window.root().lookupAll(".list-view")) {
+                if (x.isVisible() && showing(x) && x.getParent() != null && x.getParent().lookup(".find-field") != null) {
+                    for (Object o : ((javafx.scene.control.ListView<?>) x).getItems()) found.add(((juno.store.FolderTree.Entry) o).path());
+                }
+            }
+        });
+        System.out.println("Ctrl+F in the tree searches only that folder: " + (found.contains("projects/api-plan.md")
+                && found.contains("daily") && found.stream().noneMatch(p -> p.contains("Main") || p.contains("README"))) + " " + found);
+        shot("05c-find-in-tree");
+        run(() -> {
+            var field = (javafx.scene.control.TextField) window.root().lookup(".find-field");
+            field.setText("api");
+        });
+        Thread.sleep(800);
+        run(() -> ((javafx.scene.control.TextField) window.root().lookup(".find-field"))
+                .fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false)));
+        Thread.sleep(500);
+        System.out.println("Enter opened the file and closed the search: " + "api-plan.md".equals(selectedTabName())
+                + "; tree back: " + tree().isVisible());
         System.out.println("open file marked in the tree: " + openRows());
 
         // A file deleted outside Juno (an agent, Explorer) closes its tab when it has no unsaved edits.
@@ -419,6 +468,24 @@ public final class FoldersScreens {
         return Double.parseDouble(n);
     }
 
+    private static String editorSelection() throws Exception {
+        String[] s = new String[1];
+        run(() -> s[0] = editor().getSelectedText());
+        return s[0];
+    }
+
+    private static String selectedTabName() throws Exception {
+        String[] s = {""};
+        run(() -> {
+            for (Node x : window.root().lookupAll(".tab-pane")) {
+                if (x instanceof javafx.scene.control.TabPane p && showing(p) && p.getSelectionModel().getSelectedItem() != null) {
+                    s[0] = p.getSelectionModel().getSelectedItem().getText().replace("●", "").strip();
+                }
+            }
+        });
+        return s[0];
+    }
+
     private static boolean showing(Node n) {
         for (Node x = n; x != null; x = x.getParent()) if (!x.isVisible()) return false;
         return n.getScene() != null;
@@ -517,7 +584,7 @@ public final class FoldersScreens {
         run(() -> {
             Button found = null;
             for (Node n : stage.getScene().getRoot().lookupAll(".button")) {
-                if (n instanceof Button b && b.getText().equals(text) && !b.isDisabled()) found = b;
+                if (n instanceof Button b && b.getText().equals(text) && !b.isDisabled() && showing(b)) found = b;
             }
             if (found != null) found.fire();
             else System.out.println("no button " + text);

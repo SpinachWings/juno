@@ -235,7 +235,18 @@ final class OutputModel {
         @Override
         void render(StyledDoc d, int depth) {
             String[] lines = text.split("\n", -1);
-            String style = from.equals("user") ? "user-text" : "injected-text";
+            boolean own = from.equals("user");
+            String style = own ? "user-text" : "injected-text";
+            if (own) {
+                // Your own message: a rule across the pane above it and a coloured edge, so each exchange stands apart
+                // from the agent's output (design §7.3).
+                for (int i = 0; i < lines.length; i++) {
+                    d.line(ind(depth, "user-line", "user-own", i == 0 ? "user-first" : "user-more",
+                            i == lines.length - 1 ? "user-last" : "user-middle"));
+                    d.add(i == 0 ? "> " : "  ", "prompt-mark").add(lines[i], style).newline();
+                }
+                return;
+            }
             d.line(ind(depth, "gap-top", "user-line"));
             if (lines.length > 1 && !from.equals("user")) {
                 d.action("> ", () -> {
@@ -532,7 +543,7 @@ final class OutputModel {
                 d.line(ind(depth, "perm-pending")).add("  ⎿  ", "elbow").add("Waiting for your answer below.", "quiet").newline();
             } else {
                 d.line(ind(depth, "perm-done")).add("  ⎿  ", "elbow").add(p.answer(),
-                        p.answer().startsWith("denied") || p.answer().equals("cancelled") ? "bad" : "good").newline();
+                        badAnswer(p.answer()) ? "bad" : "good").newline();
             }
         }
 
@@ -557,9 +568,15 @@ final class OutputModel {
                 d.line(ind(depth, box)).add("  ⎿  ", "elbow").add("Waiting for your answer below.", "quiet").newline();
             } else {
                 d.line(ind(depth, box)).add("  ⎿  ", "elbow").add(p.answer(),
-                        p.answer().equals("skipped") || p.answer().equals("cancelled") ? "bad" : "good").newline();
+                        badAnswer(p.answer()) ? "bad" : "good").newline();
             }
         }
+    }
+
+    /** A card's outcome that means it didn't go ahead. */
+    static boolean badAnswer(String a) {
+        return a.startsWith("denied") || a.equals("cancelled") || a.equals("skipped") || a.startsWith("expired")
+                || a.startsWith("not run");
     }
 
     final class LineBlock extends Block {

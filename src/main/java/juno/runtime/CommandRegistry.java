@@ -41,6 +41,8 @@ public final class CommandRegistry {
             new Command("conversations", "/conversations", Scope.ANY_PANE,
                     "Earlier conversations, to open one again."),
             new Command("compact", "/compact", Scope.ANY_PANE, "Summarise the conversation to free context."),
+            new Command("worktreesandbranches", "/worktreesandbranches", Scope.ANY_PANE,
+                    "Each of the agent's folders: the branch checked out, and its repository's worktrees and branches."),
             new Command("help", "/help", Scope.ANY_PANE, "The commands available here."),
             new Command("assign", "/assign <name> <task>", Scope.JUNO_ONLY,
                     "Give <name> a task without spending Juno's tokens; its report comes back to Juno."),

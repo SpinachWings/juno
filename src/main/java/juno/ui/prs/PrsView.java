@@ -106,10 +106,20 @@ public final class PrsView {
     private void open(PullRequestEntry e) {
         Thread t = new Thread(() -> {
             try {
-                if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                    throw new UnsupportedOperationException();
+                try {
+                    if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                        throw new UnsupportedOperationException();
+                    }
+                    Desktop.getDesktop().browse(URI.create(e.url));
+                } catch (Exception awt) {
+                    // AWT's browser support is missing on some systems (often macOS and Linux): the system's own opener.
+                    String os = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT);
+                    java.util.List<String> cmd = os.contains("win") ? java.util.List.of("rundll32", "url.dll,FileProtocolHandler", e.url)
+                            : os.contains("mac") ? java.util.List.of("open", e.url) : java.util.List.of("xdg-open", e.url);
+                    Process p = new ProcessBuilder(cmd).redirectErrorStream(true)
+                            .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+                    if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS) || p.exitValue() != 0) throw awt;
                 }
-                Desktop.getDesktop().browse(URI.create(e.url));
             } catch (Exception ex) {
                 Platform.runLater(() -> {
                     Ui.copy(e.url);

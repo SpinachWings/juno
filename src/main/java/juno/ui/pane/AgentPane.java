@@ -143,10 +143,11 @@ public final class AgentPane {
         input.getStyleClass().add("pane-input");
         Autocomplete ac = new Autocomplete(input, this::suggestions, this::submit);
         input.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
-            if (e.getCode() == KeyCode.ENTER && !e.isShiftDown() && !ac.showing()) {
-                e.consume();
-                submit();
-            }
+            if (e.isConsumed() || e.getCode() != KeyCode.ENTER || ac.showing()) return;
+            e.consume();
+            // Shift+Enter: a new line (JavaFX's text area only maps a plain Enter to one). Enter: send.
+            if (e.isShiftDown()) input.replaceSelection("\n");
+            else submit();
         });
         input.focusedProperty().addListener((o, a, b) -> { if (b) runtime.markRead(agent); });
         output.onUserScroll(() -> runtime.markRead(agent));
@@ -292,6 +293,10 @@ public final class AgentPane {
         name.setText(agent.name);
         input.setPromptText("Message " + agent.name + " — / for commands");
         where.setText(whereText());
+        // Agents' folders and branches are listed by /worktreesandbranches: one label couldn't say which folder a
+        // branch belonged to. Juno's pane still says what she is.
+        where.setVisible(juno);
+        where.setManaged(juno);
         tip(where, String.join("\n", agent.folders));
         maximise.setText(host.maximised(agent.id) ? "⤡" : "⤢");
         modelLabel.setText((agent.model.isBlank() ? "default model" : agent.model)

@@ -131,6 +131,20 @@ public final class ScreenshotTool {
         run(() -> left[0] = junoInput[0].getText());
         System.out.println("/ass + Enter filled in, not sent: " + left[0].equals("/assign ") + " (input now: \"" + left[0] + "\")");
         run(() -> junoInput[0].clear());
+        // Shift+Enter is a new line in the input, not a send.
+        run(() -> {
+            bobInput[0].requestFocus();
+            bobInput[0].setText("line one");
+            bobInput[0].positionCaret(8);
+            bobInput[0].fireEvent(new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                    javafx.scene.input.KeyCode.ENTER, true, false, false, false));
+            bobInput[0].insertText(bobInput[0].getCaretPosition(), "line two");
+            left[0] = bobInput[0].getText();
+        });
+        System.out.println("Shift+Enter made a new line, not a send: " + left[0].equals("line one\nline two")
+                + " (input now: \"" + left[0].replace("\n", "\\n") + "\")");
+        shot("input-new-line", Stage.getWindows().get(0));
+        run(() -> bobInput[0].clear());
 
         Agent bob = ctx.runtime.byName("bob").orElseThrow();
         // bob asks with AskUserQuestion: a card with the choices; one click and Answer send it back.
@@ -241,6 +255,46 @@ public final class ScreenshotTool {
             run(() -> SettingsWindow.show(ctx, null, SettingsWindow.Page.values()[page]));
             Thread.sleep(i == 1 ? 2500 : 900);
             shot("settings-" + names[i], SettingsWindow.current());
+            if (i == 2) {
+                // A GitLab key: its two tokens are named for what they're for.
+                run(() -> {
+                    for (javafx.scene.Node n : SettingsWindow.current().getScene().getRoot().lookupAll(".combo-box")) {
+                        if (n instanceof javafx.scene.control.ComboBox<?> c && !c.getItems().isEmpty()
+                                && c.getItems().get(0) instanceof juno.model.Key.Kind) {
+                            @SuppressWarnings("unchecked")
+                            javafx.scene.control.ComboBox<juno.model.Key.Kind> kinds = (javafx.scene.control.ComboBox<juno.model.Key.Kind>) c;
+                            kinds.setValue(juno.model.Key.Kind.GITLAB);
+                        }
+                    }
+                });
+                Thread.sleep(500);
+                shot("settings-keys-gitlab", SettingsWindow.current());
+            }
+            if (i == 0) {
+                // The statuses table: each status's name on one line, the text beside it wrapping.
+                javafx.scene.layout.GridPane[] grid = new javafx.scene.layout.GridPane[1];
+                boolean[] oneLine = {true};
+                run(() -> {
+                    for (javafx.scene.Node n : SettingsWindow.current().getScene().getRoot().lookupAll(".label")) {
+                        if (n instanceof javafx.scene.control.Label l && l.getText().equals(Agent.Status.IDLE.label)
+                                && l.getParent() instanceof javafx.scene.layout.GridPane g) grid[0] = g;
+                    }
+                    for (javafx.scene.Node n : grid[0].getChildren()) {
+                        if (javafx.scene.layout.GridPane.getColumnIndex(n) == null
+                                || javafx.scene.layout.GridPane.getColumnIndex(n) == 0) {
+                            javafx.scene.control.Label l = (javafx.scene.control.Label) n;
+                            if (l.getHeight() > l.getFont().getSize() * 2) oneLine[0] = false;
+                        }
+                    }
+                });
+                System.out.println("About: every status name on one line: " + oneLine[0]);
+                WritableImage[] img = new WritableImage[1];
+                run(() -> img[0] = grid[0].snapshot(null, null));
+                PixelReader pr = img[0].getPixelReader();
+                BufferedImage bi = new BufferedImage((int) img[0].getWidth(), (int) img[0].getHeight(), BufferedImage.TYPE_INT_ARGB);
+                for (int y = 0; y < bi.getHeight(); y++) for (int x = 0; x < bi.getWidth(); x++) bi.setRGB(x, y, pr.getArgb(x, y));
+                ImageIO.write(bi, "png", out.resolve("settings-about-statuses.png").toFile());
+            }
         }
         run(() -> SettingsWindow.current().close());
         ctx.runtime.shutdown();

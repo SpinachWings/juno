@@ -163,7 +163,8 @@ public final class OutputView {
             for (int i = 0; i < paragraphs.size() && paragraphs.get(i) <= top; i++) anchorBlock = i;
             if (anchorBlock >= 0 && b != null && v != null) {
                 anchorLine = top - paragraphs.get(anchorBlock);
-                anchorOffset = b.getMinY() - v.getMinY();
+                // Whole pixels: a fractional offset crept up half a pixel with every update once lines had padding.
+                anchorOffset = Math.round(b.getMinY() - v.getMinY());
             } else {
                 anchorBlock = -1;
             }

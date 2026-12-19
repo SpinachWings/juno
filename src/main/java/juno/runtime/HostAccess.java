@@ -247,7 +247,8 @@ public final class HostAccess {
         String field = HostActions.commentField(kind, tool, sent);
         if (field != null && !sent.path(field).asText("").isBlank()
                 && !sent.path(field).asText("").startsWith("🤖 ")) {
-            sent.put(field, "🤖 " + a.name + ": " + sent.path(field).asText());
+            // "Claude", as on the PRs/MRs themselves, not the agent's name in Juno.
+            sent.put(field, "🤖 Claude: " + sent.path(field).asText());
         }
         McpClient c;
         synchronized (u) {
@@ -257,7 +258,7 @@ public final class HostAccess {
         try {
             JsonNode r = c.callTool(tool, sent);
             if (HostActions.isOpen(kind, tool, sent) && !r.path("isError").asBoolean(false)) {
-                rt.prOpened(l, kind, sent, r);
+                rt.prOpened(l, u.key.host, kind, sent, r);
             }
             return r.isObject() ? (ObjectNode) r : refused(result("failed", Map.of("host_kind", kindName, "detail", "an empty answer")));
         } catch (IOException e) {

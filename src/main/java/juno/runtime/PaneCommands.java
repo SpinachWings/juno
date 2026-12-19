@@ -62,11 +62,13 @@ public final class PaneCommands {
         }
         if (!text.startsWith("/")) {
             LiveAgent.PendingPermission q = runtime.pendingQuestion(a);
-            if (q == null) return send(a, text);
-            // The agent is waiting on a question: what is typed is the answer (to each question, if several).
-            java.util.Map<String, String> answers = new java.util.LinkedHashMap<>();
-            for (var each : q.input.path("questions")) answers.put(each.path("question").asText(), text);
-            return said(runtime.answerQuestion(a, q.id, answers), null);
+            if (q == null) {
+                // A permission card waits: the agent can't read anything until it's answered, so this answers it.
+                if (runtime.interjectOnPermissions(a, text)) return new Outcome.Said("", "dim");
+                return send(a, text);
+            }
+            // The agent is waiting on a question: what is typed is the user's own reply to all of it, not a choice.
+            return said(runtime.replyToQuestion(a, q.id, text), null);
         }
         Parsed c = glued(a, text);
         boolean juno = Orchestration.isJuno(a);
@@ -98,6 +100,7 @@ public final class PaneCommands {
             }
             case "compact" -> { return said(runtime.compact(a), null); }
             case "help" -> { return new Outcome.Help(available(a)); }
+            case "worktreesandbranches" -> { return new Outcome.Said(worktreesAndBranches(a), "info"); }
             case "cantalkto" -> {
                 if (args.isBlank()) return new Outcome.Said("Usage: /cantalkto <name> [message]", "warn");
                 String[] p = nameAndRest(args);
@@ -188,6 +191,42 @@ public final class PaneCommands {
         for (Agent x : runtime.agents()) if (lower.equals(x.name.toLowerCase(Locale.ROOT))) return new String[] {args.strip(), ""};
         String[] p = splitName(args);
         return p != null ? p : new String[] {args.strip(), ""};
+    }
+
+    /**
+     * For each folder the agent has: the branch checked out there and every worktree of its repository with its branch
+     * (an agent may work in a worktree beside the folder). Replaces the branch once shown in the pane's top bar, which
+     * couldn't say which folder it belonged to.
+     */
+    static String worktreesAndBranches(Agent a) {
+        if (a.folders.isEmpty()) return a.name + " has no folders.";
+        StringBuilder sb = new StringBuilder();
+        for (String f : a.folders) {
+            java.nio.file.Path folder = java.nio.file.Path.of(f);
+            if (sb.length() > 0) sb.append("\n\n");
+            sb.append(f);
+            if (!java.nio.file.Files.isDirectory(folder)) {
+                sb.append("\n  (missing)");
+                continue;
+            }
+            String branch = juno.git.Git.currentBranch(folder);
+            if (branch.isBlank()) {
+                sb.append("\n  not a git repository");
+                continue;
+            }
+            sb.append("\n  branch: ").append(branch);
+            List<juno.git.Git.Worktree> trees = juno.git.Git.worktrees(folder);
+            if (trees.size() > 1) {
+                sb.append("\n  worktrees:");
+                java.nio.file.Path here = folder.toAbsolutePath().normalize();
+                for (juno.git.Git.Worktree w : trees) {
+                    boolean mine = w.path().toAbsolutePath().normalize().equals(here);
+                    sb.append("\n    ").append(w.path()).append(" · ").append(w.branch().isBlank() ? "(detached)" : w.branch())
+                            .append(mine ? "  ← this folder" : "");
+                }
+            }
+        }
+        return sb.toString();
     }
 
     private Outcome send(Agent a, String text) {

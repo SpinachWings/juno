@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import juno.model.Agent;
+import juno.model.PullRequestEntry;
 import juno.provider.AgentEvent;
 import juno.runtime.AgentRuntime;
 import juno.runtime.Journal;
@@ -110,26 +111,109 @@ class RuntimeTest {
     void alwaysAllowCoversTheWholeCommandNeverDuplicatesAndClearsOthersWaiting() throws Exception {
         try (TestRuntime t = new TestRuntime(dir)) {
             Agent bob = t.agent("bob");
-            String cdAndStatus = "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"cd sub && git status\"},\"tool_use_id\":\"%s\"}";
+            String cdAndStatus = "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"cd sub && git add a.txt\"},\"tool_use_id\":\"%s\"}";
             // Two calls waiting at once (parallel tools): one "always allow" answers both.
             CompletableFuture<String> one = CompletableFuture.supplyAsync(() -> callQuietly(t, bob, cdAndStatus.formatted("a")));
             CompletableFuture<String> two = CompletableFuture.supplyAsync(() -> callQuietly(t, bob,
-                    cdAndStatus.formatted("b").replace("git status", "git status --short")));
+                    cdAndStatus.formatted("b").replace("git add a.txt", "git add -A")));
             waitUntil(() -> t.rt.live(bob.id).pendingPermissions().size() == 2);
             assertNull(t.rt.answer(bob, "a", AgentRuntime.Answer.ALLOW_AGENT, null));
             assertTrue(one.get().contains("\"behavior\":\"allow\""));
             assertTrue(two.get().contains("\"behavior\":\"allow\""), "the other request was covered by the new rules");
-            assertEquals(List.of("Bash(cd:*)", "Bash(git status:*)"), bob.rules.stream().map(r -> r.rule).toList());
+            // cd only looks, so it needs no rule (design §7.4).
+            assertEquals(List.of("Bash(git add:*)"), bob.rules.stream().map(r -> r.rule).toList());
             assertTrue(t.rt.live(bob.id).pendingPermissions().isEmpty());
             // The same command again: no question, no new rule.
             assertTrue(callQuietly(t, bob, cdAndStatus.formatted("c")).contains("\"behavior\":\"allow\""));
             // A rule typed that is already there isn't added twice.
             CompletableFuture<String> three = CompletableFuture.supplyAsync(() -> callQuietly(t, bob,
-                    "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"ls\"},\"tool_use_id\":\"d\"}"));
+                    "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"make\"},\"tool_use_id\":\"d\"}"));
             waitUntil(() -> !t.rt.live(bob.id).pendingPermissions().isEmpty());
-            assertNull(t.rt.answer(bob, null, AgentRuntime.Answer.ALLOW_AGENT, "Bash(cd:*), Bash(ls:*)"));
+            assertNull(t.rt.answer(bob, null, AgentRuntime.Answer.ALLOW_AGENT, "Bash(git add:*), Bash(make:*)"));
             assertTrue(three.get().contains("\"behavior\":\"allow\""));
-            assertEquals(List.of("Bash(cd:*)", "Bash(git status:*)", "Bash(ls:*)"), bob.rules.stream().map(r -> r.rule).toList());
+            assertEquals(List.of("Bash(git add:*)", "Bash(make:*)"), bob.rules.stream().map(r -> r.rule).toList());
+        }
+    }
+
+    @Test
+    void typingWhileAPermissionWaitsAnswersItWithWhatWasTyped() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            CompletableFuture<String> waiting = CompletableFuture.supplyAsync(() -> callQuietly(t, bob,
+                    "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"rm -rf build\"},\"tool_use_id\":\"i1\"}"));
+            waitUntil(() -> !t.rt.live(bob.id).pendingPermissions().isEmpty());
+            new PaneCommands(t.rt).handle(bob, "don't do this yet");
+            String said = waiting.get();
+            assertTrue(said.contains("\"behavior\":\"deny\"") && said.contains("wrote to you instead")
+                    && said.contains("don't do this yet"), said);
+            assertTrue(t.rt.live(bob.id).pendingPermissions().isEmpty());
+        }
+    }
+
+    @Test
+    void anAgentAddsAPrItOpenedElsewhereOnlyForItsOwnRepositories() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            Path repo = Path.of(bob.folders.get(0));
+            juno.git.Git.run(repo, "init", "-q");
+            juno.git.Git.run(repo, "remote", "add", "origin", "git@github.com:Acme/API.git");
+            String other = "{\"url\":\"https://github.com/acme/web/pull/3\",\"title\":\"Fix\",\"branch\":\"fix\"}";
+            // Project B isn't in bob's folders: refused, and he's told to ask for the folder.
+            String refused = TestRuntime.text(t.call(bob, "add_pr", other));
+            assertTrue(refused.contains("acme/web") && refused.contains("add that project's folder"), refused);
+            assertTrue(t.rt.pullRequests().isEmpty());
+            // Once the folder is added, the same call goes in.
+            Path b = java.nio.file.Files.createDirectories(dir.resolve("work").resolve("web"));
+            juno.git.Git.run(b, "init", "-q");
+            juno.git.Git.run(b, "remote", "add", "origin", "https://github.com/acme/web.git");
+            assertNull(t.rt.edit(bob, new AgentRuntime.AgentSetup("bob", null, List.of(repo.toString(), b.toString()),
+                    "", "", null, null)));
+            assertTrue(TestRuntime.text(t.call(bob, "add_pr", other)).contains("Added acme/web #3"));
+            PullRequestEntry e = t.rt.pullRequests().get(0);
+            assertEquals("https://github.com/acme/web/pull/3", e.url);
+            assertEquals("fix", e.branch);
+            assertTrue(TestRuntime.text(t.call(bob, "add_pr", other)).contains("already"));
+            // Its own repository, matched whatever the remote's form and case.
+            assertTrue(TestRuntime.text(t.call(bob, "add_pr", "{\"url\":\"https://github.com/acme/api/pull/9\"}")).contains("Added"));
+            assertTrue(TestRuntime.text(t.call(bob, "add_pr", "{\"url\":\"https://github.com/acme/api\"}")).contains("isn't a pull request"));
+        }
+    }
+
+    @Test
+    void autoModeRefusedFallsBackToAskAndSendsTheMessageAgain() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            t.provider.refuseAuto = true;
+            Agent bob = t.agent("bob");
+            assertEquals(Agent.AUTO, bob.permissionMode);
+            t.rt.send(bob, "hello there", "user");
+            waitUntil(() -> {
+                try {
+                    return Files.readString(t.provider.log(bob.id)).contains("hello there");
+                } catch (java.io.IOException e) {
+                    return false;
+                }
+            });
+            assertTrue(t.rt.live(bob.id).history().stream().anyMatch(e -> e instanceof AgentEvent.Notice n
+                    && n.text().contains("refused auto mode")));
+            assertEquals(1, t.rt.live(bob.id).history().stream().filter(e -> e instanceof AgentEvent.UserText u
+                    && u.text().equals("hello there")).count(), "shown once");
+        }
+    }
+
+    @Test
+    void aCardClaudeCodeStoppedWaitingOnIsClosed() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            CompletableFuture<String> waiting = CompletableFuture.supplyAsync(() -> callQuietly(t, bob,
+                    "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"npm install\"},\"tool_use_id\":\"x1\"}"));
+            waitUntil(() -> !t.rt.live(bob.id).pendingPermissions().isEmpty());
+            t.rt.send(bob, "TIMEOUT x1", "user");
+            waitUntil(() -> t.rt.live(bob.id).pendingPermissions().isEmpty());
+            assertTrue(waiting.get().contains("\"behavior\":\"deny\""));
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            // What's typed afterwards is a message again, not an answer to a card no one waits on.
+            assertEquals(new PaneCommands.Outcome.Sent(), new PaneCommands(t.rt).handle(bob, "carry on"));
+            waitUntil(() -> logged(t, bob, "carry on"));
         }
     }
 
@@ -154,11 +238,14 @@ class RuntimeTest {
             assertTrue(allowed.contains("\"answers\":{\"Which cache?\":\"Redis\",\"Which parts?\":\"API, Jobs\"}"), allowed);
             assertTrue(allowed.contains("\"questions\":["), "the questions go back too");
 
-            // Typed in the pane instead: the text answers each question.
+            // Typed in the pane instead: the user's own reply to all of it, not a choice (as in Claude Code).
             CompletableFuture<String> second = CompletableFuture.supplyAsync(() -> callQuietly(t, bob, ask.formatted("q2")));
             waitUntil(() -> t.rt.pendingQuestion(bob) != null);
             assertEquals(new PaneCommands.Outcome.Sent(), new PaneCommands(t.rt).handle(bob, "neither, use files"));
-            assertTrue(second.get().contains("\"Which cache?\":\"neither, use files\""));
+            String replied = second.get();
+            assertTrue(replied.contains("\"behavior\":\"deny\"") && replied.contains("in their own words")
+                    && replied.contains("neither, use files"), replied);
+            assertNull(t.rt.pendingQuestion(bob));
             assertFalse(logged(t, bob, "neither, use files"), "an answer, not a message");
 
             // Skipped: the agent is told and carries on.
@@ -368,6 +455,52 @@ class RuntimeTest {
             assertTrue(sent.contains("User: second"), sent);
             assertTrue(sent.contains("You: ok"), sent);
             assertTrue(sent.contains("go on"), sent);
+        }
+    }
+
+    @Test
+    void compactIsSentAloneAndNoticesWaitForTheNextMessage() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            t.rt.send(bob, "hi", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            bob.notices.add("[Link opened] You can now message jim.");
+            assertNull(t.rt.compact(bob));
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            String[] sent = t.log(bob).split("\n----\n");
+            assertEquals("/compact", sent[sent.length - 1], "Claude Code runs it only as the whole message");
+            t.rt.send(bob, "next", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            sent = t.log(bob).split("\n----\n");
+            assertEquals("[Link opened] You can now message jim.\n\nnext", sent[sent.length - 1]);
+        }
+    }
+
+    @Test
+    void aSkillFolderStillInUseNeverStopsALaunch() throws Exception {
+        boolean windows = System.getProperty("os.name").toLowerCase().contains("win");
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            // As the brainstorming skill's mock-up server does: a program running from inside an earlier skill copy.
+            Path held = Files.createDirectories(t.home.agentRunDir(bob.id).resolve("plugins/superpowers/skills/b/scripts"));
+            Files.writeString(held.resolve("server.cjs"), "");
+            Process holder = new ProcessBuilder(windows ? List.of("ping", "-n", "60", "127.0.0.1") : List.of("sleep", "60"))
+                    .directory(held.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            try {
+                t.rt.send(bob, "hi", "user");
+                waitUntil(() -> bob.status == Agent.Status.DONE);
+                assertTrue(t.log(bob).contains("hi"), "it started and the message went");
+                assertFalse(Files.exists(t.home.agentRunDir(bob.id).resolve("mcp.json")) && !bob.turnOpen
+                        && !t.rt.live(bob.id).running(), "the token file never outlives the process");
+            } finally {
+                holder.destroy();
+                holder.waitFor();
+            }
+            // Once nothing holds it, the next launch clears it.
+            t.rt.newConversation(bob);
+            t.rt.send(bob, "again", "user");
+            waitUntil(() -> bob.status == Agent.Status.DONE);
+            assertFalse(Files.exists(t.home.agentRunDir(bob.id).resolve("plugins")), "the old copy is gone");
         }
     }
 

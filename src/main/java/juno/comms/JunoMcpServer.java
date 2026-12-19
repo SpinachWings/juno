@@ -67,7 +67,7 @@ public final class JunoMcpServer {
     }
 
     public static final List<String> TOOLS = List.of("list_agents", "send_message", "report", "assign_task",
-            "request_report", "set_link", "request_permission");
+            "request_report", "set_link", "add_pr", "request_permission");
     /** Tools only Juno may call (design §4.4). */
     public static final List<String> ORCHESTRATOR_ONLY = List.of("assign_task", "request_report", "set_link");
     /** Parameter types other than string. */

@@ -16,6 +16,8 @@ import java.util.Map;
 public final class ClaudeCodeProvider implements Provider {
     /** Juno's MCP server's name inside agents: its tools are {@code mcp__juno__<tool>}. */
     public static final String JUNO_SERVER = "juno";
+    /** How long Claude Code waits on a call to Juno's server: a day, so a permission card can wait for the user. */
+    static final long JUNO_SERVER_TIMEOUT_MS = 24L * 3600 * 1000;
 
     /**
      * Variables a parent Claude Code session sets for its own children. Passed on, they make an agent behave as part
@@ -108,6 +110,9 @@ public final class ClaudeCodeProvider implements Provider {
         if (notBlank(s.model())) c.addAll(List.of("--model", s.model()));
         if (notBlank(s.effort())) c.addAll(List.of("--effort", s.effort()));
         if (s.permissionsFile() != null) c.addAll(List.of("--settings", s.permissionsFile().toString()));
+        // Auto: Claude Code's classifier runs routine actions and asks (through the prompt tool) for the rest.
+        if (juno.model.Agent.AUTO.equals(s.permissionMode())) c.addAll(List.of("--permission-mode", "auto"));
+        if (juno.model.Agent.FULL.equals(s.permissionMode())) c.add("--dangerously-skip-permissions");
         if (s.systemPromptFile() != null) {
             c.addAll(List.of("--append-system-prompt-file", s.systemPromptFile().toString()));
         }
@@ -166,6 +171,9 @@ public final class ClaudeCodeProvider implements Provider {
             ObjectNode s = servers.putObject(name);
             s.put("type", "http");
             s.put("url", url);
+            // Claude Code gives up on an MCP call after 60 s unless the server says otherwise; permission prompts and
+            // questions wait on Juno's server for the user, however long that takes (design §7.4).
+            if (name.equals(JUNO_SERVER)) s.put("timeout", JUNO_SERVER_TIMEOUT_MS);
             s.putObject("headers").put("Authorization", "Bearer " + token);
         });
         return root.toPrettyString();

@@ -99,6 +99,10 @@ final class Autocomplete {
             }
             accept();
             e.consume();
+        } else if (c == KeyCode.ENTER && e.isShiftDown()) {
+            popup.hide(); // Shift+Enter is a new line, list or not
+            input.replaceSelection("\n");
+            e.consume();
         } else if (c == KeyCode.ESCAPE) {
             popup.hide();
             e.consume();

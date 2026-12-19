@@ -72,7 +72,7 @@ class HostLogicTest {
         JsonNode args = json("{\"owner\":\"acme\",\"repo\":\"api\",\"title\":\"Add login\",\"head\":\"feature/login\",\"base\":\"main\"}");
         JsonNode result = json("{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"number\\\":42,\\\"html_url\\\":"
                 + "\\\"https://github.com/acme/api/pull/42\\\",\\\"title\\\":\\\"Add login\\\"}\"}]}");
-        PullRequestEntry e = PullRequestEntry.fromOpen(Key.Kind.GITHUB, args, result, bob());
+        PullRequestEntry e = PullRequestEntry.fromOpen(Key.Kind.GITHUB, null, args, result, bob());
         assertEquals("#42", e.number);
         assertEquals("https://github.com/acme/api/pull/42", e.url);
         assertEquals("acme/api", e.repo);
@@ -85,7 +85,7 @@ class HostLogicTest {
     void aGithubAnswerWithOnlyALinkGetsItsNumberFromTheLink() throws Exception {
         JsonNode args = json("{\"owner\":\"acme\",\"repo\":\"api\",\"title\":\"T\",\"head\":\"b\"}");
         JsonNode result = json("{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"url\\\":\\\"https://github.com/acme/api/pull/9\\\"}\"}]}");
-        PullRequestEntry e = PullRequestEntry.fromOpen(Key.Kind.GITHUB, args, result, bob());
+        PullRequestEntry e = PullRequestEntry.fromOpen(Key.Kind.GITHUB, null, args, result, bob());
         assertEquals("#9", e.number);
     }
 
@@ -94,7 +94,7 @@ class HostLogicTest {
         JsonNode args = json("{\"project_id\":\"123\",\"title\":\"Fix\",\"source_branch\":\"fix/it\",\"target_branch\":\"main\"}");
         JsonNode result = json("{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"iid\\\":7,\\\"web_url\\\":"
                 + "\\\"https://gitlab.com/g/p/-/merge_requests/7\\\"}\"}]}");
-        PullRequestEntry e = PullRequestEntry.fromOpen(Key.Kind.GITLAB, args, result, bob());
+        PullRequestEntry e = PullRequestEntry.fromOpen(Key.Kind.GITLAB, null, args, result, bob());
         assertEquals("!7", e.number);
         assertEquals("https://gitlab.com/g/p/-/merge_requests/7", e.url);
         assertEquals("g/p", e.repo);
@@ -103,9 +103,39 @@ class HostLogicTest {
     }
 
     @Test
+    void remotesAndLinksNameTheSameRepository() {
+        String want = PullRequestEntry.repoKeyOfLink("https://gitlab.example.com/group/sub/proj/-/merge_requests/4");
+        assertEquals("gitlab.example.com/group/sub/proj", want);
+        for (String r : List.of("https://gitlab.example.com/group/sub/proj.git", "git@gitlab.example.com:Group/Sub/Proj.git",
+                "ssh://git@gitlab.example.com:2222/group/sub/proj", "https://user@gitlab.example.com/group/sub/proj/")) {
+            assertEquals(want, PullRequestEntry.repoKeyOfRemote(r), r);
+        }
+        assertEquals("github.com/acme/api", PullRequestEntry.repoKeyOfLink("https://github.com/acme/api/pull/9"));
+    }
+
+    @Test
+    void aGitlabLinkIsFoundWhereverTheAnswerPutsIt() throws Exception {
+        JsonNode args = json("{\"project_id\":\"g/p\",\"title\":\"Fix\",\"source_branch\":\"fix/it\",\"target_branch\":\"main\"}");
+        // Nested under a key, beside an API address.
+        PullRequestEntry nested = PullRequestEntry.fromOpen(Key.Kind.GITLAB, "gitlab.com", args, json("{\"content\":[{\"type\":\"text\","
+                + "\"text\":\"{\\\"merge_request\\\":{\\\"iid\\\":7,\\\"url\\\":\\\"https://gitlab.com/api/v4/projects/1/merge_requests/7\\\","
+                + "\\\"web_url\\\":\\\"https://gitlab.com/g/p/-/merge_requests/7\\\"}}\"}]}"), bob());
+        assertEquals("https://gitlab.com/g/p/-/merge_requests/7", nested.url);
+        // Prose with the link in it.
+        PullRequestEntry prose = PullRequestEntry.fromOpen(Key.Kind.GITLAB, "gitlab.com", args, json("{\"content\":[{\"type\":\"text\","
+                + "\"text\":\"Created merge request !8: https://gitlab.com/g/p/-/merge_requests/8.\"}]}"), bob());
+        assertEquals("https://gitlab.com/g/p/-/merge_requests/8", prose.url);
+        assertEquals("!8", prose.number);
+        // structuredContent with only the number: the link is built from the host.
+        PullRequestEntry built = PullRequestEntry.fromOpen(Key.Kind.GITLAB, "gitlab.example.com", args,
+                json("{\"content\":[],\"structuredContent\":{\"iid\":9}}"), bob());
+        assertEquals("https://gitlab.example.com/g/p/-/merge_requests/9", built.url);
+    }
+
+    @Test
     void anAnswerWithoutJsonStillMakesAnEntryFromWhatWasAsked() throws Exception {
         JsonNode args = json("{\"owner\":\"acme\",\"repo\":\"api\",\"title\":\"T\",\"head\":\"b\"}");
-        PullRequestEntry e = PullRequestEntry.fromOpen(Key.Kind.GITHUB, args, json("{\"content\":[{\"type\":\"text\",\"text\":\"created\"}]}"),
+        PullRequestEntry e = PullRequestEntry.fromOpen(Key.Kind.GITHUB, null, args, json("{\"content\":[{\"type\":\"text\",\"text\":\"created\"}]}"),
                 bob());
         assertEquals("", e.url);
         assertEquals("", e.number);
