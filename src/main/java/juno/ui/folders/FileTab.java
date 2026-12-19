@@ -14,8 +14,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javafx.animation.PauseTransition;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.Cursor;
 import javafx.scene.control.ContextMenu;
+import javafx.scene.control.Button;
 import javafx.scene.control.IndexRange;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
@@ -74,6 +76,11 @@ final class FileTab extends Tab {
     private boolean dirty;
     private boolean conflict;
     private boolean loading;
+    /** Ctrl+F (design §9): a find bar above the text. */
+    private final HBox findBar = new HBox(6);
+    private final javafx.scene.control.TextField findField = new javafx.scene.control.TextField();
+    private final Label findCount = Ui.dim("");
+    private final javafx.scene.control.ToggleButton matchCase = new javafx.scene.control.ToggleButton("Aa");
 
     FileTab(FolderTree notes, String path, Opener opener, Runnable onTitle) {
         this.notes = notes;
@@ -85,6 +92,14 @@ final class FileTab extends Tab {
         editor.getStyleClass().add("editor");
         editorScroll.getStyleClass().add("editor-scroll");
         editor.setParagraphGraphicFactory(this::margin);
+        editor.getParagraphs().addListener((javafx.collections.ListChangeListener<Object>) ch -> {
+            int d = digits(editor.getParagraphs().size());
+            if (d != numberDigits) {
+                numberDigits = d;
+                editor.setParagraphGraphicFactory(null);
+                editor.setParagraphGraphicFactory(this::margin);
+            }
+        });
         // Undo and redo follow the text only: the Markdown styling and the Ctrl-hover underline are style changes,
         // and RichTextFX's default undo would step through them (moving the caret back to each).
         editor.setUndoManager(UndoUtils.plainTextUndoManager(editor));
@@ -110,6 +125,15 @@ final class FileTab extends Tab {
             if (e.isShortcutDown() && e.getCode() == KeyCode.S) {
                 e.consume();
                 save();
+            } else if (e.isShortcutDown() && e.getCode() == KeyCode.F) {
+                e.consume();
+                openFind();
+            } else if (e.getCode() == KeyCode.F3) {
+                e.consume();
+                findNext(!e.isShiftDown());
+            } else if (e.getCode() == KeyCode.ESCAPE && findBar.isVisible()) {
+                e.consume();
+                closeFind();
             }
         });
         editor.addEventFilter(KeyEvent.KEY_RELEASED, e -> {
@@ -128,19 +152,120 @@ final class FileTab extends Tab {
         bannerText.setWrapText(true);
         bannerText.getStyleClass().add("warn");
         HBox.setHgrow(bannerText, Priority.ALWAYS);
-        banner.getChildren().addAll(bannerText,
-                Ui.button("Load the disk version", this::reload),
-                Ui.button("Keep mine", this::keepMine));
+        bannerText.setMinWidth(120); // the text wraps; the buttons keep their whole labels
+        Button useDisk = Ui.button("Discard my edits", this::reload);
+        Ui.withTip(useDisk, "Throw away your unsaved edits and show the file as it is on disk.");
+        Button keep = Ui.button("Save mine over it", this::keepMine);
+        Ui.withTip(keep, "Write your edits to the file, replacing what is on disk (or creating it again).");
+        for (Button b : List.of(useDisk, keep)) b.setMinWidth(Region.USE_PREF_SIZE);
+        banner.setAlignment(Pos.CENTER_LEFT);
+        banner.getChildren().addAll(bannerText, useDisk, keep);
         banner.getStyleClass().add("banner-warn");
         banner.setPadding(new Insets(6, 10, 6, 10));
         banner.setVisible(false);
         banner.setManaged(false);
 
-        VBox box = new VBox(banner, editorScroll);
+        buildFind();
+        VBox box = new VBox(banner, findBar, editorScroll);
         VBox.setVgrow(editorScroll, Priority.ALWAYS);
         setContent(box);
         setClosable(true);
         reload();
+    }
+
+    private void buildFind() {
+        findField.setPromptText("Find in this file");
+        findField.setPrefColumnCount(24);
+        findField.textProperty().addListener((o, a, b) -> findFrom(editor.getSelection().getStart(), true));
+        findField.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.ENTER || e.getCode() == KeyCode.F3) {
+                e.consume();
+                findNext(!e.isShiftDown());
+            } else if (e.getCode() == KeyCode.ESCAPE) {
+                e.consume();
+                closeFind();
+            }
+        });
+        Ui.withTip(matchCase, "Match case");
+        matchCase.selectedProperty().addListener((o, a, b) -> findFrom(editor.getSelection().getStart(), true));
+        Button previous = Ui.button("↑", () -> findNext(false));
+        Ui.withTip(previous, "Previous match (Shift+Enter, Shift+F3)");
+        Button next = Ui.button("↓", () -> findNext(true));
+        Ui.withTip(next, "Next match (Enter, F3)");
+        Button close = Ui.button("✕", this::closeFind);
+        Ui.withTip(close, "Close (Esc)");
+        findBar.getChildren().addAll(findField, matchCase, previous, next, findCount, Ui.grow(), close);
+        findBar.setAlignment(Pos.CENTER_LEFT);
+        findBar.setPadding(new Insets(4, 10, 4, 10));
+        findBar.getStyleClass().add("find-bar");
+        findBar.setVisible(false);
+        findBar.managedProperty().bind(findBar.visibleProperty());
+    }
+
+    /** Ctrl+F: shows the find bar, with the selected text (one line of it) to find. */
+    void openFind() {
+        String sel = editor.getSelectedText();
+        if (!sel.isEmpty() && !sel.contains("\n")) findField.setText(sel);
+        findBar.setVisible(true);
+        findField.requestFocus();
+        findField.selectAll();
+        findFrom(editor.getSelection().getStart(), true);
+    }
+
+    private void closeFind() {
+        findBar.setVisible(false);
+        findCount.setText("");
+        editor.requestFocus();
+    }
+
+    /** Every start of the text in the find field, case ignored unless Aa is on. */
+    List<Integer> matches() {
+        String q = findField.getText();
+        List<Integer> out = new ArrayList<>();
+        if (q.isEmpty()) return out;
+        String text = editor.getText();
+        if (!matchCase.isSelected()) {
+            text = text.toLowerCase(Locale.ROOT);
+            q = q.toLowerCase(Locale.ROOT);
+        }
+        for (int i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + Math.max(1, q.length()))) out.add(i);
+        return out;
+    }
+
+    /** Selects the next match after the current one (or the previous one before it), wrapping round. */
+    void findNext(boolean forward) {
+        if (!findBar.isVisible()) {
+            openFind();
+            return;
+        }
+        IndexRange sel = editor.getSelection();
+        findFrom(forward ? sel.getStart() + 1 : sel.getStart(), forward);
+    }
+
+    /** Selects the first match at or after {@code from} (forward), or the last one before it; shows "n of m". */
+    private void findFrom(int from, boolean forward) {
+        if (!findBar.isVisible()) return;
+        List<Integer> all = matches();
+        int len = findField.getText().length();
+        if (all.isEmpty()) {
+            findCount.setText(findField.getText().isEmpty() ? "" : "No matches");
+            findField.getStyleClass().remove("find-none");
+            if (!findField.getText().isEmpty()) findField.getStyleClass().add("find-none");
+            return;
+        }
+        findField.getStyleClass().remove("find-none");
+        int index = -1;
+        if (forward) {
+            for (int i = 0; i < all.size(); i++) if (all.get(i) >= from) { index = i; break; }
+            if (index < 0) index = 0;
+        } else {
+            for (int i = all.size() - 1; i >= 0; i--) if (all.get(i) < from) { index = i; break; }
+            if (index < 0) index = all.size() - 1;
+        }
+        int at = all.get(index);
+        editor.selectRange(at, at + len);
+        editor.requestFollowCaret();
+        findCount.setText((index + 1) + " of " + all.size());
     }
 
     String path() {
@@ -362,9 +487,25 @@ final class FileTab extends Tab {
         });
     }
 
-    /** A line's margin: green for added, blue for changed, a red mark where lines were deleted below it. */
+    /** Digits in the line numbers now: the margin is redrawn when it changes, so every number has the same width. */
+    private int numberDigits = 2;
+
+    private static int digits(int n) {
+        return Math.max(2, String.valueOf(Math.max(1, n)).length());
+    }
+
+    /**
+     * A line's margin: its number, then green for added, blue for changed, a red mark where lines were deleted below
+     * it.
+     */
     private javafx.scene.Node margin(int paragraph) {
         int line = paragraph + 1;
+        Label number = new Label(String.valueOf(line));
+        number.getStyleClass().add("line-number");
+        number.setAlignment(Pos.CENTER_RIGHT);
+        // As wide as the longest number in the editor's (monospaced) font, so the column stays straight.
+        number.setStyle("-fx-min-width: " + (numberDigits * 0.62 + 0.3) + "em; -fx-pref-width: "
+                + (numberDigits * 0.62 + 0.3) + "em;");
         Region bar = new Region();
         bar.setMinWidth(4);
         bar.setPrefWidth(4);
@@ -372,7 +513,7 @@ final class FileTab extends Tab {
         String style = changes.added().contains(line) ? "gutter-added" : changes.modified().contains(line) ? "gutter-changed"
                 : changes.deletedAfter().contains(line) ? "gutter-deleted" : "gutter-none";
         bar.getStyleClass().add(style);
-        HBox box = new HBox(bar);
+        HBox box = new HBox(6, number, bar);
         box.setPadding(new Insets(0, 8, 0, 0));
         return box;
     }

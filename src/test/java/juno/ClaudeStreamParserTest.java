@@ -92,11 +92,11 @@ class ClaudeStreamParserTest {
     }
 
     @Test
-    void commandLineHasEveryFlag() {
+    void commandLineHasEveryFlag() throws Exception {
         ClaudeCodeProvider cc = new ClaudeCodeProvider(dir.resolve("claude"));
         Provider.LaunchSpec s = new Provider.LaunchSpec("claude", dir, List.of(dir.resolve("other")), "haiku", "low",
                 dir.resolve("permissions.json"), dir.resolve("sp.md"), dir.resolve("mcp.json"), false,
-                dir.resolve("plugins"), "sess-1", "a1", java.util.Map.of(), true);
+                dir.resolve("plugins"), "sess-1", "a1", java.util.Map.of(), true, "ask");
         String line = String.join(" ", cc.commandLine(s));
         for (String flag : List.of("-p", "--input-format stream-json", "--output-format stream-json", "--verbose",
                 "--forward-subagent-text", "--chrome", "--model haiku", "--effort low", "--add-dir",
@@ -105,7 +105,13 @@ class ClaudeStreamParserTest {
             assertTrue(line.contains(flag), "missing " + flag + " in " + line);
         }
         assertFalse(line.contains("--strict-mcp-config"), "an agent gets your own MCP servers too");
-        assertFalse(line.contains("--permission-mode"), "Claude Code's own default: it asks what it would ask");
+        assertFalse(line.contains("--permission-mode"), "Ask: Claude Code's own default, it asks what it would ask");
+        Provider.LaunchSpec auto = new Provider.LaunchSpec("claude", dir, List.of(), "", "", null, null, null, false,
+                null, null, "a1", java.util.Map.of(), false, "auto");
+        assertTrue(String.join(" ", cc.commandLine(auto)).contains("--permission-mode auto"));
+        Provider.LaunchSpec full = new Provider.LaunchSpec("claude", dir, List.of(), "", "", null, null, null, false,
+                null, null, "a1", java.util.Map.of(), false, "full");
+        assertTrue(cc.commandLine(full).contains("--dangerously-skip-permissions"));
         assertFalse(line.contains("--allowedTools"), "rules go in the settings file, never on the command line");
         // A rule with quotes and spaces stays one value in the file (on the command line it broke every flag after it).
         String quoted = "Bash(\"C:/Program Files/x.exe\":*)";
@@ -115,6 +121,11 @@ class ClaudeStreamParserTest {
         assertEquals("Write", settings.path("permissions").path("deny").get(0).asText());
         assertEquals("a1", cc.environment(s).get("JUNO_AGENT_ID"));
         assertTrue(cc.mcpConfig("http://127.0.0.1:1/mcp", "tok", java.util.Map.of()).contains("Bearer tok"));
+        // Juno's server waits a day for the user (Claude Code's default is 60 s); host servers keep the default.
+        com.fasterxml.jackson.databind.JsonNode mcp = juno.store.Json.MAPPER.readTree(cc.mcpConfig("http://127.0.0.1:1/mcp", "tok",
+                java.util.Map.of("github", "http://127.0.0.1:1/host/github"))).path("mcpServers");
+        assertEquals(86_400_000L, mcp.path("juno").path("timeout").asLong());
+        assertTrue(mcp.path("github").path("timeout").isMissingNode());
         assertFalse(cc.userMessage("hi \"x\"").contains("\n"));
     }
 }

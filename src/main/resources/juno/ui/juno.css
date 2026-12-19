@@ -182,8 +182,13 @@
 .output .text { -fx-fill: -juno-text; }
 .output .caret { -fx-stroke: transparent; }
 .output .selection { -fx-fill: -juno-select; }
-.output .paragraph-box.user-line { -fx-background-color: -juno-raised; }
-.output .paragraph-box.gap-top { -fx-padding: 10 0 0 0; }
+.output .paragraph-text.user-line { -fx-background-color: -juno-raised; }
+.output .paragraph-text.gap-top { -fx-padding: 10 0 0 0; }
+/* Your own messages: a rule across the pane above, a blue edge on the left, so each exchange stands apart. */
+.output .paragraph-text.user-own { -fx-border-color: transparent transparent transparent -juno-blue; -fx-border-width: 0 0 0 2; -fx-padding: 0 0 0 6; }
+.output .paragraph-text.user-own.user-first { -fx-border-color: -juno-line transparent transparent -juno-blue; -fx-border-width: 1 0 0 2; -fx-border-insets: 12 0 0 0; -fx-background-insets: 13 0 0 0; -fx-padding: 17 0 0 6; }
+.output .paragraph-text.user-own.user-last { -fx-padding: 0 0 4 6; }
+.output .paragraph-text.user-own.user-first.user-last { -fx-padding: 17 0 4 6; }
 .output .text.prompt-mark { -fx-fill: -juno-dim; }
 .output .text.user-text { -fx-fill: -juno-bright; }
 .output .text.injected-text { -fx-fill: -juno-dim; }
@@ -215,8 +220,8 @@
 .output .text.hl-string { -fx-fill: -juno-string; }
 .output .text.hl-number { -fx-fill: -juno-number; }
 .output .text.hl-comment { -fx-fill: -juno-dim; -fx-font-style: italic; }
-.output .paragraph-box.diff-add-line { -fx-background-color: -juno-add-bg; }
-.output .paragraph-box.diff-del-line { -fx-background-color: -juno-del-bg; }
+.output .paragraph-text.diff-add-line { -fx-background-color: -juno-add-bg; }
+.output .paragraph-text.diff-del-line { -fx-background-color: -juno-del-bg; }
 .output .text.diff-add { -fx-fill: -juno-good; }
 .output .text.diff-del { -fx-fill: -juno-bad; }
 .output .text.diff-same { -fx-fill: -juno-dim; }
@@ -225,7 +230,7 @@
 .output .text.todo-in_progress { -fx-fill: -juno-bright; -fx-font-weight: bold; }
 .output .text.todo-pending { -fx-fill: -juno-text; }
 .output .text.perm-title { -fx-fill: -juno-warn; }
-.output .paragraph-box.perm-pending { -fx-background-color: -juno-warn-bg; }
+.output .paragraph-text.perm-pending { -fx-background-color: -juno-warn-bg; }
 .output .text.notice-info { -fx-fill: -juno-text; }
 .output .text.notice-dim { -fx-fill: -juno-dim; }
 .output .text.notice-good { -fx-fill: -juno-good; }
@@ -293,4 +298,9 @@
 .gutter-changed { -fx-background-color: -juno-blue; }
 .gutter-deleted { -fx-background-color: -juno-bad; -fx-max-height: 4; }
 .gutter-none { -fx-background-color: transparent; }
+.editor .line-number { -fx-text-fill: -juno-dim; -fx-opacity: 0.7; -fx-padding: 0; }
 .tab-pane > .tab-header-area > .headers-region > .tab .tab-label { -fx-text-fill: -juno-text; }
+
+/* Ctrl+F: the find bar over an open file, and the file-name search over the tree. */
+.find-bar { -fx-background-color: -juno-panel; -fx-border-color: transparent transparent -juno-line transparent; }
+.text-field.find-none { -fx-border-color: -juno-bad; }

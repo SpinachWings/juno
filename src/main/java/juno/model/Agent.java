@@ -44,6 +44,15 @@ public class Agent {
     /** GitHub and GitLab keys (Settings → Keys ids); null for none. */
     public String githubKeyId;
     public String gitlabKeyId;
+    /**
+     * How Claude Code asks (design §7.4): {@link #AUTO} (its auto mode: routine actions run, the rest come as cards),
+     * {@link #ASK} (a card for anything not allowed by a rule) or {@link #FULL} (never asks). Agents made before this
+     * read as auto.
+     */
+    public String permissionMode = AUTO;
+    public static final String AUTO = "auto", ASK = "ask", FULL = "full";
+    /** Whether the pane has said which permission mode it runs in (once, for agents made before the choice existed). */
+    public boolean permissionModeShown;
 
     public Status status = Status.IDLE;
     /** One line shown with the status (e.g. why it failed). */

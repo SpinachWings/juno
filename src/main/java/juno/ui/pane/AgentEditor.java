@@ -56,6 +56,8 @@ public final class AgentEditor {
     private final ListView<String> folders = new ListView<>();
     private final ComboBox<String> model = new ComboBox<>(FXCollections.observableArrayList(MODELS));
     private final ComboBox<String> effort = new ComboBox<>(FXCollections.observableArrayList(EFFORTS));
+    private final ComboBox<String> permissions = new ComboBox<>(FXCollections.observableArrayList(
+            Agent.AUTO, Agent.ASK, Agent.FULL));
     private final ComboBox<Key> github = new ComboBox<>();
     private final ComboBox<Key> gitlab = new ComboBox<>();
     private final VBox rules = new VBox(4);
@@ -108,6 +110,14 @@ public final class AgentEditor {
         model.setEditable(true);
         model.setConverter(blankIs("Claude Code's default"));
         effort.setConverter(blankIs("Claude Code's default"));
+        permissions.setConverter(new StringConverter<>() {
+            @Override public String toString(String m) {
+                return Agent.ASK.equals(m) ? "Ask: a card for anything not always allowed"
+                        : Agent.FULL.equals(m) ? "Full access: never asks" : "Auto: asks only when it matters (as in Claude's app)";
+            }
+            @Override public String fromString(String s) { return null; }
+        });
+        permissions.setMaxWidth(Double.MAX_VALUE);
         for (ComboBox<Key> c : List.of(github, gitlab)) {
             c.setConverter(new StringConverter<>() {
                 @Override public String toString(Key k) { return k == null || k == NO_KEY ? "No key" : k.label + "  ·  " + k.host; }
@@ -125,7 +135,9 @@ public final class AgentEditor {
             folders.getItems().setAll(agent.folders);
             model.setValue(agent.model);
             effort.setValue(agent.effort);
+            permissions.setValue(agent.permissionMode == null || agent.permissionMode.isBlank() ? Agent.AUTO : agent.permissionMode);
         } else {
+            permissions.setValue(Agent.AUTO);
             model.setValue("");
             effort.setValue("");
         }
@@ -143,6 +155,11 @@ public final class AgentEditor {
         }
         g.addRow(r++, label("Model"), model);
         g.addRow(r++, label("Effort"), effort);
+        if (!juno) {
+            g.addRow(r++, label("Permissions"), permissions);
+            g.add(Ui.dim("Auto: Claude Code's auto mode runs routine actions and asks you about the rest. Full access "
+                    + "runs everything without asking, so give it only to agents whose folders you'd let anything touch."), 1, r++);
+        }
         if (!juno) {
             Button manage = Ui.button("Manage keys…", () -> SettingsWindow.show(ctx, stage, SettingsWindow.Page.KEYS));
             manage.setMinWidth(Region.USE_PREF_SIZE);
@@ -287,7 +304,7 @@ public final class AgentEditor {
     private void save() {
         String m = model.getEditor().getText() == null ? model.getValue() : model.getConverter().fromString(model.getEditor().getText());
         AgentRuntime.AgentSetup s = new AgentRuntime.AgentSetup(name.getText(), colour, List.copyOf(folders.getItems()),
-                m, effort.getValue(), keyId(github), keyId(gitlab));
+                m, effort.getValue(), keyId(github), keyId(gitlab), Orchestration.isJuno(agent) ? null : permissions.getValue());
         if (agent == null) {
             try {
                 result = ctx.runtime.create(s);

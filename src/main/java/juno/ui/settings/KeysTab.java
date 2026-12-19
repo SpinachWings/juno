@@ -3,7 +3,6 @@ package juno.ui.settings;
 import juno.app.AppContext;
 import juno.model.Key;
 import juno.model.McpUrls;
-import juno.model.TokenPermissions;
 import juno.model.Validation;
 import juno.store.SettingsStore;
 import juno.store.TokenStore;
@@ -28,7 +27,12 @@ public final class KeysTab extends BorderPane {
     private final Label storedNote = Ui.dim("");
     private final CheckBox useEnv = new CheckBox("Use an environment variable instead");
     private final TextField envName = new TextField();
+    private final Label tokenLabel = new Label("Token");
+    private final Label envLabel = new Label("Variable name");
+    /** GitLab takes two tokens: what each is for, under it. */
+    private final Label tokenNote = Ui.dim("For GitLab's MCP server: agents read and open merge requests with it.");
     private final Label gitTokenLabel = new Label("Git token");
+    private final Label gitTokenNote = Ui.dim("For git itself: agents clone, fetch and push with it.");
     private final PasswordField gitToken = new PasswordField();
     private final Label gitEnvLabel = new Label("Git variable");
     private final TextField gitEnvName = new TextField();
@@ -39,7 +43,6 @@ public final class KeysTab extends BorderPane {
     private final TextField gitEmail = new TextField();
     private final TextField mcpOverride = new TextField();
     private final Label mcpResolved = Ui.dim("");
-    private final Label permissions = new Label();
     private final Label status = new Label();
     private final Button delete = Ui.button("Delete", this::deleteKey);
 
@@ -96,23 +99,19 @@ public final class KeysTab extends BorderPane {
         g.add(new Label("Label"), 0, r); g.add(label, 1, r++);
         g.add(new Label("Kind"), 0, r); g.add(kind, 1, r++);
         g.add(new Label("Host"), 0, r); g.add(host, 1, r++);
-        g.add(new Label("Token"), 0, r); g.add(token, 1, r++);
+        g.add(tokenLabel, 0, r); g.add(token, 1, r++);
+        g.add(tokenNote, 1, r++);
         g.add(storedNote, 1, r++);
         g.add(useEnv, 1, r++);
-        g.add(new Label("Variable name"), 0, r); g.add(envName, 1, r++);
+        g.add(envLabel, 0, r); g.add(envName, 1, r++);
         g.add(gitTokenLabel, 0, r); g.add(gitToken, 1, r++);
+        g.add(gitTokenNote, 1, r++);
         g.add(gitStoredNote, 1, r++);
         g.add(gitEnvLabel, 0, r); g.add(gitEnvName, 1, r++);
         g.add(Ui.subheading("Git identity (optional)"), 0, r++, 2, 1);
         g.add(new Label("Author name"), 0, r); g.add(gitName, 1, r++);
         g.add(new Label("Author email"), 0, r); g.add(gitEmail, 1, r++);
         g.add(Ui.dim("Commits made with this key use this identity, e.g. a bot account's."), 1, r++);
-
-        permissions.setWrapText(true);
-        TitledPane needs = new TitledPane("Required token permissions", permissions);
-        needs.setExpanded(false);
-        permissions.setPadding(new Insets(8));
-        g.add(needs, 0, r++, 2, 1);
 
         VBox adv = new VBox(8, new Label("MCP URL override"), mcpOverride, mcpResolved);
         adv.setPadding(new Insets(8));
@@ -128,7 +127,7 @@ public final class KeysTab extends BorderPane {
         testResult.setWrapText(true);
         g.add(testResult, 1, r++);
         testRepo.setPromptText("owner/repo, to check its permissions (nothing is posted or changed)");
-        gitToken.setPromptText("GitLab's MCP server takes only the token above; this one is for git");
+        gitToken.setPromptText("a second token, for git (GitLab's MCP server takes only the MCP token)");
         gitEnvName.setPromptText("e.g. GITLAB_GIT_TOKEN");
         host.setPromptText("github.com");
         envName.setPromptText("e.g. GITHUB_TOKEN");
@@ -184,7 +183,10 @@ public final class KeysTab extends BorderPane {
         envName.setDisable(!env);
         if (!ctx.tokens.vaultAvailable() && !env && editing != null) useEnv.setSelected(true);
         boolean gitlab = kind.getValue() == Key.Kind.GITLAB;
-        for (Node n : List.of(gitTokenLabel, gitToken, gitStoredNote, gitEnvLabel, gitEnvName)) {
+        tokenLabel.setText(gitlab ? "MCP token" : "Token");
+        envLabel.setText(gitlab ? "MCP token variable" : "Variable name");
+        gitEnvLabel.setText(gitlab ? "Git token variable" : "Git variable");
+        for (Node n : List.of(tokenNote, gitTokenLabel, gitTokenNote, gitToken, gitStoredNote, gitEnvLabel, gitEnvName)) {
             n.setVisible(gitlab);
             n.setManaged(gitlab);
         }
@@ -224,7 +226,6 @@ public final class KeysTab extends BorderPane {
 
     private void refreshUrl() {
         if (editing == null) return;
-        permissions.setText(TokenPermissions.forKind(kind.getValue()));
         Key probe = new Key();
         probe.kind = kind.getValue() == null ? Key.Kind.GITHUB : kind.getValue();
         probe.host = host.getText();

@@ -53,7 +53,9 @@ $env:JUNO_HOME = "$env:TEMP\juno-scratch"; mvn javafx:run
   user to log in again (`$env:CLAUDE_CONFIG_DIR = "$env:TEMP\juno-manual\claude"; & "C:\Users\vph66\.local\bin\claude.exe"`,
   then `/login`; or `/login` in a pane of a Juno started with that variable), then run `juno.runtime.LiveCheck`
   (plain task with a permission prompt, typing mid-turn, `/assign` and the report to Juno, a link and a message, Juno
-  collecting reports). Also try a real `/login` sign-in in a pane (design §13).
+  collecting reports). Also try a real `/login` sign-in in a pane (design §13). Also check: auto mode's cards reaching
+  Juno and a question under Full access (§7.4), a card left over a minute still answerable (the `timeout`), and an
+  agent calling `add_pr` after `gh pr create`.
 - **GitLab:** nothing has ever run against a real GitLab (tool names come from its documentation). Needs a sandbox
   project and both tokens from the user.
 - The rest of the unverified list is in `docs/design.md` §13.

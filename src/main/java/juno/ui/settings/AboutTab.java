@@ -1,8 +1,6 @@
 package juno.ui.settings;
 
 import juno.model.Agent;
-import juno.model.Key;
-import juno.model.TokenPermissions;
 import juno.runtime.CommandRegistry;
 import juno.ui.Icons;
 import juno.ui.Ui;
@@ -68,7 +66,7 @@ public final class AboutTab extends ScrollPane {
         GridPane statuses = grid();
         int r = 0;
         for (Agent.Status s : Agent.Status.values()) {
-            statuses.addRow(r++, cell((s.icon.isEmpty() ? "" : s.icon + " ") + s.label), cell(switch (s) {
+            statuses.addRow(r++, name((s.icon.isEmpty() ? "" : s.icon + " ") + s.label), cell(switch (s) {
                 case IDLE -> "Nothing to do.";
                 case WORKING -> "In the middle of a turn.";
                 case DONE -> "Finished its turn; becomes Idle once you've looked at its pane.";
@@ -136,9 +134,8 @@ public final class AboutTab extends ScrollPane {
                 + "in a file, a log or a prompt. Give an agent a key in its settings: it then reaches that host with the "
                 + "key only, can read and open PRs/MRs through the host's MCP tools (opening one asks you first, like any "
                 + "tool Claude Code doesn't run by itself), and its commits use the key's git identity if you set one. "
-                + "Without a key an agent uses your own git setup, like Claude Code.");
-        text("GitHub — " + TokenPermissions.forKind(Key.Kind.GITHUB));
-        text("GitLab — " + TokenPermissions.forKind(Key.Kind.GITLAB));
+                + "Without a key an agent uses your own git setup, like Claude Code. An agent can do whatever the "
+                + "token (or your own setup) allows.");
 
         section("When things stop");
         bullet("After a crash or when Juno is closed mid-turn, agents show ⏸ Interrupted; /resume continues the same "
@@ -191,6 +188,13 @@ public final class AboutTab extends ScrollPane {
     private static Node cell(String s) {
         Label l = new Label(s);
         l.setWrapText(true);
+        return l;
+    }
+
+    /** A name in the first column: always on one line, however narrow the window (the text beside it wraps). */
+    private static Node name(String s) {
+        Label l = new Label(s);
+        l.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
         return l;
     }
 

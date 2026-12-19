@@ -47,6 +47,7 @@ public final class Orchestration {
             return result("common", "orchestrator-only", Map.of("tool", tool));
         }
         if (tool.equals("report") && isJuno(a)) return result("report", "no-task", Map.of());
+        if (tool.equals("add_pr") && isJuno(a)) return result("add_pr", "juno", Map.of());
         return null;
     }
 
@@ -65,6 +66,9 @@ public final class Orchestration {
                 case "assign_task" -> need(args, "to", "task") != null ? missing(args, "to", "task")
                         : assign(args.path("to").asText(), args.path("task").asText(), false);
                 case "request_report" -> need(args, "to") != null ? missing(args, "to") : requestReport(args.path("to").asText());
+                case "add_pr" -> need(args, "url") != null ? missing(args, "url")
+                        : rt.prAddedByAgent(l, args.path("url").asText().strip(), args.path("title").asText(""),
+                                args.path("branch").asText(""));
                 case "set_link" -> need(args, "a", "b") != null ? missing(args, "a", "b")
                         : setLink(args.path("a").asText(), args.path("b").asText(), args.path("open").asBoolean(true));
                 default -> Reply.refused(result("common", "unknown-tool", Map.of("tool", tool)));

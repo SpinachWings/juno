@@ -35,16 +35,185 @@ public final class PermissionRules {
 
     /** Whether any rule in {@code rules} allows the call (every part of a compound command must be covered). */
     public static boolean allows(List<String> rules, String tool, JsonNode input, Path folder) {
-        if (rules.isEmpty()) return false;
+        return allows(rules, tool, input, folder, folder == null ? List.of() : List.of(folder));
+    }
+
+    /**
+     * As above; {@code readable} are the agent's folders: a part that only looks inside them needs no rule (design
+     * §7.4).
+     */
+    public static boolean allows(List<String> rules, String tool, JsonNode input, Path folder, List<Path> readable) {
         if (tool.equals("Bash")) {
-            List<String> parts = commandParts(input.path("command").asText(""));
+            String command = input.path("command").asText("");
+            List<String> parts = commandParts(command);
             if (parts.isEmpty()) return false;
-            for (String part : parts) {
+            List<Boolean> looks = looksInside(parts, command, folder, readable);
+            for (int i = 0; i < parts.size(); i++) {
+                String part = parts.get(i);
+                if (looks.get(i)) continue; // looking inside its folders never asks
                 if (rules.stream().noneMatch(r -> matches(r, tool, input, part, folder))) return false;
             }
             return true;
         }
         return rules.stream().anyMatch(r -> matches(r, tool, input, null, folder));
+    }
+
+    /**
+     * For each part: whether it only reads ({@link #readOnly}) and only inside {@code readable}, following {@code cd}
+     * from {@code folder}. Claude Code already runs such commands itself; one that reaches Juno usually reads
+     * elsewhere ({@code cat ~/.ssh/id_rsa}), and that still asks. Nothing counts when the command changes where
+     * programs come from ({@code PATH=. ls}).
+     */
+    static List<Boolean> looksInside(List<String> parts, String command, Path folder, List<Path> readable) {
+        List<Boolean> out = new ArrayList<>();
+        boolean env = RISKY_ENV.matcher(command).find();
+        Path start = folder == null ? null : folder.toAbsolutePath().normalize();
+        // Loop variables (for f in *.md; do wc -l "$f"; done) stand for what the loop goes over: inside or not.
+        java.util.Set<String> loopVars = new java.util.HashSet<>();
+        Matcher loop = FOR_LOOP.matcher(command);
+        while (start != null && loop.find()) {
+            Path from = start;
+            if (words(loop.group(2)).stream().allMatch(x -> pathInside(x, from, readable, java.util.Set.of()))) {
+                loopVars.add(loop.group(1));
+            }
+        }
+        Path cwd = start;
+        for (String part : parts) {
+            boolean ok = !env && readOnly(part);
+            List<String> w = words(withoutAssignments(bare(part)));
+            String prog = w.isEmpty() ? "" : program(w.get(0));
+            if (prog.equals("cd")) {
+                // Moving needs no rule; after a move out of the folders (or somewhere unknown), nothing read counts.
+                Path to = cwd == null || w.size() < 2 || w.get(1).contains("$") ? null : resolve(w.get(1), cwd);
+                cwd = to != null && inside(to, readable) ? to : null;
+            } else if (ok && !NO_FILES.contains(prog)) {
+                if (cwd == null) ok = false;
+                else for (String arg : withoutPatterns(prog, w.subList(1, w.size()))) {
+                    if (!pathInside(arg, cwd, readable, loopVars)) { ok = false; break; }
+                }
+            }
+            out.add(ok);
+        }
+        return out;
+    }
+
+    /** Programs whose first plain argument (or each {@code -e} value) is a pattern or script, not a file. */
+    private static final java.util.Set<String> PATTERN_FIRST = java.util.Set.of("grep", "egrep", "fgrep", "rg", "sed", "jq");
+
+    /** The arguments that may name files: a search's pattern and sed's or jq's script are left out. */
+    private static List<String> withoutPatterns(String prog, List<String> args) {
+        if (!PATTERN_FIRST.contains(prog)) return args;
+        List<String> out = new ArrayList<>();
+        // Patterns given with -e (or read from a file with -f, which is a path and checked): no plain pattern then.
+        boolean given = args.stream().anyMatch(a -> a.equals("-e") || a.equals("--regexp") || a.equals("--expression")
+                || a.equals("-f") || a.startsWith("--file"));
+        boolean skipped = given;
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if (a.equals("-e") || a.equals("--regexp") || a.equals("--expression")) {
+                i++; // its value is a pattern
+            } else if (!skipped && !a.startsWith("-")) {
+                skipped = true;
+            } else {
+                out.add(a);
+            }
+        }
+        return out;
+    }
+
+    private static final Pattern FOR_LOOP = Pattern.compile("\\bfor\\s+([A-Za-z_]\\w*)\\s+in\\s+([^;\\n]*)");
+
+    /** Variables that change what a later command runs: a command setting one gets no read-only pass. */
+    private static final Pattern RISKY_ENV = Pattern.compile(
+            "(?:^|[\\s;&|(])(?:export\\s+|declare\\s+-x\\s+)?(?:\\w*PATH|BASH_ENV|ENV|\\w*PAGER|LD_\\w+|DYLD_\\w+|GIT_\\w+|EDITOR|VISUAL|PROMPT_COMMAND|NODE_OPTIONS)=");
+
+    /** Programs that read no files, so their arguments aren't paths. */
+    private static final java.util.Set<String> NO_FILES = java.util.Set.of("echo", "printf", "pwd", "which", "where",
+            "whereis", "type", "date", "true", "false", "sleep", "whoami", "hostname", "uname", "id", "ps", "tasklist",
+            "export", "unset", "set", "basename", "dirname", "printenv");
+
+    private static String program(String word) {
+        return word.replaceFirst("(?i)\\.exe$", "").replaceFirst(".*[/\\\\]", "");
+    }
+
+    /**
+     * Whether an argument, if it names a path, names one inside {@code readable}. Options count by their value
+     * ({@code --file=x}); words with a variable in them can't be told, so they don't count.
+     */
+    private static boolean pathInside(String arg, Path cwd, List<Path> readable, java.util.Set<String> loopVars) {
+        String a = arg;
+        Matcher v = Pattern.compile("^\\$\\{?([A-Za-z_]\\w*)}?$").matcher(a);
+        if (v.matches()) return loopVars.contains(v.group(1));
+        if (a.contains(">")) return true; // a redirection writesFile already let through (2>&1, >/dev/null)
+        if (a.startsWith("<")) a = a.substring(1);
+        if (a.startsWith("-")) {
+            int eq = a.indexOf('=');
+            if (eq < 0) return true;
+            a = a.substring(eq + 1);
+        }
+        if (a.isEmpty()) return true;
+        if (a.contains("$")) return false;
+        boolean pathLike = a.startsWith("/") || a.startsWith("~") || a.startsWith("\\") || a.matches("^[A-Za-z]:.*")
+                || a.equals("..") || a.startsWith("../") || a.startsWith("..\\") || a.contains("/../") || a.contains("\\..\\")
+                || a.endsWith("/..") || a.endsWith("\\..");
+        if (!pathLike) return true; // relative, staying where it is
+        if (a.equals("/dev/null") || a.equalsIgnoreCase("nul")) return true;
+        Path p = resolve(a, cwd);
+        return p != null && inside(p, readable);
+    }
+
+    /** The path a word names from {@code cwd}: {@code ~} is home, {@code /c/x} is {@code C:/x} on Windows. Globs stop it. */
+    private static Path resolve(String word, Path cwd) {
+        String w = word;
+        int glob = indexOfAny(w, "*?[{");
+        if (glob >= 0) w = w.substring(0, glob);
+        if (w.equals("~") || w.startsWith("~/") || w.startsWith("~\\")) w = System.getProperty("user.home") + w.substring(1);
+        else if (w.startsWith("~")) return null; // another user's home
+        if (java.io.File.separatorChar == '\\' && w.matches("^/[A-Za-z](/.*)?$")) w = w.charAt(1) + ":" + w.substring(2) + "/";
+        try {
+            return cwd.resolve(w.isEmpty() ? "." : w).toAbsolutePath().normalize();
+        } catch (java.nio.file.InvalidPathException e) {
+            return null;
+        }
+    }
+
+    private static int indexOfAny(String s, String chars) {
+        for (int i = 0; i < s.length(); i++) if (chars.indexOf(s.charAt(i)) >= 0) return i;
+        return -1;
+    }
+
+    private static boolean inside(Path p, List<Path> readable) {
+        for (Path r : readable) {
+            if (r != null && p.startsWith(r.toAbsolutePath().normalize())) return true;
+        }
+        return false;
+    }
+
+    /** A command's words, with quotes removed ({@code "a b"} is one word). */
+    static List<String> words(String s) {
+        List<String> out = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        char quote = 0;
+        boolean any = false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (quote != 0) {
+                if (ch == quote) quote = 0;
+                else if (ch == '\\' && quote == '"' && i + 1 < s.length()) cur.append(s.charAt(++i));
+                else cur.append(ch);
+            } else if (ch == '"' || ch == '\'') {
+                quote = ch;
+                any = true;
+            } else if (Character.isWhitespace(ch)) {
+                if (any || cur.length() > 0) out.add(cur.toString());
+                cur.setLength(0);
+                any = false;
+            } else {
+                cur.append(ch);
+            }
+        }
+        if (any || cur.length() > 0) out.add(cur.toString());
+        return out;
     }
 
 
@@ -59,7 +228,7 @@ public final class PermissionRules {
         boolean sameTool = name.equals(tool) || (name.equals("Edit") && EDIT_TOOLS.contains(tool));
         if (!sameTool) return false;
         if (arg == null || arg.isBlank() || arg.equals("*")) return true;
-        if (tool.equals("Bash")) return commandMatches(arg, withoutAssignments(commandPart == null ? "" : commandPart));
+        if (tool.equals("Bash")) return commandMatches(arg, withoutAssignments(bare(commandPart == null ? "" : commandPart)));
         if (FILE_TOOLS.contains(tool)) {
             String file = filePath(input);
             return file != null && pathMatches(arg, file, folder);
@@ -91,6 +260,113 @@ public final class PermissionRules {
      * subshell's brackets are dropped ({@code (cd x && y)} → {@code cd x}, {@code y}).
      */
     static List<String> commandParts(String command) {
+        List<String> out = new ArrayList<>();
+        for (String raw : rawParts(command)) {
+            // Commands run inside $( ) are commands too: x=$(git rev-parse HEAD) runs git.
+            for (String inner : substitutions(raw)) for (String p : commandParts(inner)) if (!out.contains(p)) out.add(p);
+            String part = withoutKeywords(raw);
+            if (part.isEmpty() || withoutAssignments(bare(part) + " x").equals("x")) continue; // only shell syntax, or x=1
+            out.add(part);
+        }
+        return out;
+    }
+
+    /** Shell words that start or end a block, not programs: {@code for f in *; do wc "$f"; done} runs only wc. */
+    private static final Pattern LEADING_KEYWORD = Pattern.compile("^(?:if|then|else|elif|while|until|do|time|!|\\{)\\s+");
+    private static final Pattern ONLY_SYNTAX = Pattern.compile(
+            "^(?:done|fi|esac|then|else|do|\\{|\\}|;;|(?:for|select)\\s+[A-Za-z_][A-Za-z0-9_]*(?:\\s+in\\b.*)?|for\\s*\\(\\(.*|case\\s+.*\\s+in|[A-Za-z_][A-Za-z0-9_]*\\s*\\(\\)\\s*\\{?)$",
+            Pattern.DOTALL);
+
+    static String withoutKeywords(String part) {
+        String s = part.strip();
+        for (Matcher m = LEADING_KEYWORD.matcher(s); m.find(); m = LEADING_KEYWORD.matcher(s)) s = s.substring(m.end()).strip();
+        return ONLY_SYNTAX.matcher(s).matches() ? "" : s;
+    }
+
+    /** The index of the bracket closing the one at {@code open} (quotes respected), or the end. */
+    private static int closing(String s, int open) {
+        int depth = 0;
+        char quote = 0;
+        for (int j = open; j < s.length(); j++) {
+            char c = s.charAt(j);
+            if (quote != 0) {
+                if (c == '\\' && quote == '"') j++;
+                else if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '(') depth++;
+            else if (c == ')' && --depth == 0) return j;
+        }
+        return s.length() - 1;
+    }
+
+    /** The part with each {@code $( )} and backtick command as {@code _}: what's left is what the part itself runs. */
+    static String bare(String part) {
+        StringBuilder b = new StringBuilder();
+        boolean single = false, dbl = false;
+        for (int i = 0; i < part.length(); i++) {
+            char ch = part.charAt(i);
+            if (ch == '\\' && !single && i + 1 < part.length()) {
+                b.append(ch).append(part.charAt(++i));
+                continue;
+            }
+            if (ch == '\'' && !dbl) single = !single;
+            if (ch == '"' && !single) dbl = !dbl;
+            if (!single && substitutionAt(part, i, dbl)) {
+                i = closing(part, i + 1);
+                b.append('_');
+            } else if (!single && ch == '`') {
+                int end = part.indexOf('`', i + 1);
+                i = end < 0 ? part.length() - 1 : end;
+                b.append('_');
+            } else {
+                b.append(ch);
+            }
+        }
+        return b.toString();
+    }
+
+    /** {@code $(} here, or outside double quotes a process substitution {@code <(} or {@code >(}. */
+    private static boolean substitutionAt(String s, int i, boolean inDoubleQuotes) {
+        if (i + 1 >= s.length() || s.charAt(i + 1) != '(') return false;
+        char ch = s.charAt(i);
+        return ch == '$' || (!inDoubleQuotes && (ch == '<' || ch == '>'));
+    }
+
+    /**
+     * The commands inside {@code $( )}, backticks and {@code <( )} / {@code >( )} (not in single quotes; an
+     * apostrophe inside double quotes is just a character).
+     */
+    static List<String> substitutions(String part) {
+        List<String> out = new ArrayList<>();
+        boolean single = false, dbl = false;
+        for (int i = 0; i < part.length(); i++) {
+            char ch = part.charAt(i);
+            if (ch == '\\' && !single) {
+                i++;
+                continue;
+            }
+            if (ch == '\'' && !dbl) single = !single;
+            if (ch == '"' && !single) dbl = !dbl;
+            if (single) continue;
+            if (substitutionAt(part, i, dbl)) {
+                int end = closing(part, i + 1);
+                // $(( )) is arithmetic, not a command.
+                if (!(i + 2 < part.length() && part.charAt(i + 2) == '(')) out.add(part.substring(i + 2, Math.max(i + 2, end)));
+                i = end;
+            } else if (ch == '`') {
+                int end = part.indexOf('`', i + 1);
+                if (end > i) {
+                    out.add(part.substring(i + 1, end));
+                    i = end;
+                }
+            }
+        }
+        return out;
+    }
+
+    private static List<String> rawParts(String command) {
         List<String> parts = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         char quote = 0;
@@ -99,7 +375,28 @@ public final class PermissionRules {
             char ch = command.charAt(i);
             if (quote != 0) {
                 cur.append(ch);
-                if (ch == quote) quote = 0;
+                // In double quotes \" is a quote character, not the end ("a \"b\" c"): ending there split
+                // python -c "...\"...\"..." into nonsense rules.
+                if (ch == '\\' && quote == '"' && i + 1 < command.length()) cur.append(command.charAt(++i));
+                else if (ch == quote) quote = 0;
+                continue;
+            }
+            if (ch == '\\' && i + 1 < command.length() && command.charAt(i + 1) != '\n') {
+                cur.append(ch).append(command.charAt(++i)); // \; \" \| are characters, not syntax
+                continue;
+            }
+            if ((ch == '$' || ch == '<' || ch == '>') && i + 1 < command.length() && command.charAt(i + 1) == '(') {
+                // $( ... ) (and <( ), >( )) stays whole here, separators and all; its commands are read out by commandParts.
+                int end = closing(command, i + 1);
+                cur.append(command, i, end + 1);
+                i = end;
+                continue;
+            }
+            if (ch == '`') {
+                int end = command.indexOf('`', i + 1);
+                if (end < 0) end = command.length() - 1;
+                cur.append(command, i, end + 1);
+                i = end;
                 continue;
             }
             if (ch == '\\' && i + 1 < command.length() && command.charAt(i + 1) == '\n') {
@@ -154,6 +451,137 @@ public final class PermissionRules {
         }
         if (!cur.toString().isBlank()) parts.add(cur.toString().strip());
         return parts;
+    }
+
+    /** Programs that only look (or set the shell up), with no arguments that would make them write or run things. */
+    private static final java.util.Set<String> READ_ONLY = java.util.Set.of("cd", "pwd", "ls", "dir", "cat", "head",
+            "tail", "wc", "grep", "egrep", "fgrep", "rg", "echo", "printf", "which", "where", "whereis", "type", "file",
+            "stat", "du", "df", "tree", "uniq", "cut", "tr", "diff", "cmp", "comm", "basename", "dirname", "realpath",
+            "readlink", "date", "true", "false", "test", "[", "sleep", "nl", "column", "jq", "md5sum", "sha1sum",
+            "sha256sum", "export", "unset", "set", "whoami", "hostname", "uname", "id", "printenv", "ps", "tasklist",
+            "sort", "find", "sed");
+    private static final java.util.Set<String> READ_ONLY_GIT = java.util.Set.of("status", "log", "diff", "show",
+            "rev-parse", "ls-files", "ls-tree", "blame", "describe", "shortlog", "grep", "merge-base", "cat-file",
+            "rev-list", "branch", "remote", "tag", "config", "worktree", "stash", "reflog");
+
+    /**
+     * Whether a part of a command only reads: a program from {@link #READ_ONLY} (or a reading git subcommand) with no
+     * output written to a file and none of the arguments that write or run ({@code sed -i}, {@code find -delete},
+     * {@code sort -o}, {@code git branch -D}…). As Claude Code itself lets read-only commands run.
+     */
+    static boolean readOnly(String part) {
+        // Commands inside $( ) are parts of their own, checked on their own.
+        String s = withoutAssignments(bare(part));
+        if (s.isBlank() || writesFile(s)) return false;
+        List<String> w = words(s);
+        if (w.isEmpty()) return false;
+        String prog = program(w.get(0));
+        List<String> args = w.subList(1, w.size());
+        if (prog.equals("git")) {
+            int i = 0;
+            while (i < args.size() && args.get(i).startsWith("-")) {
+                // -c and --config-env can set a pager, an fsmonitor or a diff tool: a program of any kind.
+                if (args.get(i).startsWith("-c") || args.get(i).startsWith("--config-env") || args.get(i).startsWith("--exec-path")) {
+                    return false;
+                }
+                if (args.get(i).equals("-C")) i++; // its value
+                i++;
+            }
+            if (i >= args.size() || !READ_ONLY_GIT.contains(args.get(i))) return false;
+            String sub = args.get(i);
+            List<String> rest = args.subList(i + 1, args.size());
+            // Writing a file, or running a program on what's found.
+            if (rest.stream().anyMatch(a -> a.startsWith("--output") || a.startsWith("-O") || a.startsWith("--open-files-in-pager")
+                    || a.equals("--ext-diff") || a.equals("--textconv"))) {
+                return false;
+            }
+            return switch (sub) {
+                case "branch", "tag" -> rest.stream().allMatch(a -> a.matches("-(a|r|v|vv|l|--list|-all|-show-current|-contains|-merged|-no-merged)")
+                        || a.equals("--list") || a.equals("--show-current") || a.equals("--all"));
+                case "remote" -> rest.isEmpty() || rest.get(0).equals("-v") || rest.get(0).equals("get-url") || rest.get(0).equals("show");
+                case "config" -> rest.stream().anyMatch(a -> a.equals("--get") || a.equals("--list") || a.equals("-l") || a.equals("--get-all"));
+                case "worktree", "stash" -> !rest.isEmpty() && rest.get(0).equals("list");
+                case "reflog" -> rest.isEmpty() || rest.get(0).equals("show");
+                default -> true;
+            };
+        }
+        if (!READ_ONLY.contains(prog)) return false;
+        return switch (prog) {
+            case "sed" -> sedOnlyPrints(args);
+            case "find" -> args.stream().noneMatch(a -> a.matches("-(exec|execdir|ok|okdir|delete|fprint0?|fprintf|fls)"));
+            case "sort" -> args.stream().noneMatch(a -> a.startsWith("-o") || a.startsWith("--output")
+                    || a.startsWith("--compress-program"));
+            case "rg" -> args.stream().noneMatch(a -> a.equals("--pre") || a.startsWith("--pre="));
+            case "tree" -> args.stream().noneMatch(a -> a.equals("-o") || a.startsWith("-o"));
+            case "file" -> args.stream().noneMatch(a -> a.equals("-C") || a.equals("--compile"));
+            case "date" -> args.stream().noneMatch(a -> a.startsWith("-s") || a.startsWith("--set"));
+            case "hostname" -> args.stream().allMatch(a -> a.startsWith("-"));
+            default -> true;
+        };
+    }
+
+    /** One {@code sed} script command that only prints: {@code 10,20p}, {@code /error/p}, {@code $p}, {@code =}. */
+    private static final Pattern SED_PRINT;
+    static {
+        String addr = "(?:\\d+|\\$|/(?:[^/\\\\]|\\\\.)*/I?|\\\\(.)(?:(?!\\1).)*\\1)";
+        SED_PRINT = Pattern.compile("^\\s*(?:" + addr + "(?:\\s*,\\s*(?:" + addr + "|[+~]\\d+))?)?\\s*!?\\s*[pPlq=]?\\s*$");
+    }
+
+    /**
+     * {@code sed -n} whose scripts only print lines: its {@code e} command runs a shell command and {@code w} writes a
+     * file, so anything beyond addresses and {@code p} isn't read-only.
+     */
+    private static boolean sedOnlyPrints(List<String> args) {
+        if (args.stream().noneMatch(a -> a.equals("-n") || a.matches("-[a-zA-Z]*n[a-zA-Z]*") || a.equals("--quiet")
+                || a.equals("--silent"))) {
+            return false;
+        }
+        List<String> scripts = new ArrayList<>();
+        boolean viaE = false;
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if (a.startsWith("-i") || a.startsWith("--in-place") || a.equals("-f") || a.startsWith("--file")) return false;
+            if (a.matches("-[a-zA-Z]*i[a-zA-Z]*")) return false; // -ni
+            if (a.equals("-e") || a.equals("--expression")) {
+                viaE = true;
+                if (i + 1 < args.size()) scripts.add(args.get(++i));
+            } else if (a.startsWith("--expression=")) {
+                viaE = true;
+                scripts.add(a.substring("--expression=".length()));
+            }
+        }
+        if (!viaE) {
+            String first = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse(null);
+            if (first == null) return false;
+            scripts.add(first);
+        }
+        for (String script : scripts) {
+            for (String cmd : script.split("[;\\n]")) {
+                if (!SED_PRINT.matcher(cmd).matches()) return false;
+            }
+        }
+        return true;
+    }
+
+    private static final Pattern NULL_DEVICE = Pattern.compile("^(?:/dev/null|(?i:nul))(?:$|[\\s;&|)])");
+
+    /** A {@code >} or {@code >>} to a file outside quotes ({@code 2>&1} and {@code >/dev/null} don't count). */
+    private static boolean writesFile(String s) {
+        char quote = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (quote != 0) {
+                if (ch == quote) quote = 0;
+                continue;
+            }
+            if (ch == '"' || ch == '\'') quote = ch;
+            if (ch != '>') continue;
+            String after = s.substring(i + 1).replaceFirst("^>", "").stripLeading();
+            // Only the null device itself: "nullable.txt" is a file.
+            if (after.startsWith("&") || NULL_DEVICE.matcher(after).find()) continue;
+            return true;
+        }
+        return false;
     }
 
     /** {@code //abs/**} is absolute; anything else is relative to the agent's folder. Case-insensitive on Windows. */
@@ -244,11 +672,22 @@ public final class PermissionRules {
      * whole command and the same command never asks again.
      */
     public static Proposal propose(String tool, JsonNode input, Path folder, List<String> existing) {
+        return propose(tool, input, folder, existing, folder == null ? List.of() : List.of(folder));
+    }
+
+    /** As above; {@code readable} are the agent's folders (see {@link #looksInside}). */
+    public static Proposal propose(String tool, JsonNode input, Path folder, List<String> existing, List<Path> readable) {
         if (tool.equals("Bash")) {
             List<String> rules = new ArrayList<>();
             List<String> descriptions = new ArrayList<>();
-            for (String part : commandParts(input.path("command").asText(""))) {
-                if (existing.stream().anyMatch(r -> matches(r, tool, input, part, folder))) continue;
+            String command = input.path("command").asText("");
+            List<String> parts = commandParts(command);
+            // Parts that only look inside its folders need no rule, unless nothing else is left to propose.
+            List<Boolean> looks = looksInside(parts, command, folder, readable);
+            boolean skipReads = looks.contains(false);
+            for (int i = 0; i < parts.size(); i++) {
+                String part = parts.get(i);
+                if ((skipReads && looks.get(i)) || existing.stream().anyMatch(r -> matches(r, tool, input, part, folder))) continue;
                 String prefix = bashPrefix(part);
                 if (prefix.isBlank()) return new Proposal("Bash", "any command");
                 String rule = "Bash(" + prefix + ":*)";
@@ -308,7 +747,7 @@ public final class PermissionRules {
 
     /** The program and, for programs with subcommands, the subcommand ({@code npm install}, {@code ls}). */
     private static String bashPrefix(String part) {
-        String s = withoutAssignments(part);
+        String s = withoutAssignments(bare(part));
         // A quoted program ("C:/Program Files/x.exe" run) is one word, quotes and all, as the command has it.
         Matcher q = Pattern.compile("^(\"[^\"]*\"|'[^']*')(\\s|$)").matcher(s);
         if (q.find()) return q.group(1);

@@ -36,12 +36,17 @@ public final class FakeProvider implements Provider {
     @Override public List<String> logoutCommand(String executable) { return java("logout"); }
     @Override public AuthStatus authStatus(String executable) { return new AuthStatus(true, true, "tester@example.com"); }
 
+    /** Set: a launch in auto mode fails at once, as Claude Code does when auto mode isn't available. */
+    public volatile boolean refuseAuto;
+
     @Override
     public List<String> commandLine(LaunchSpec spec) {
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        return List.of(java, "-cp", System.getProperty("java.class.path"), FakeClaude.class.getName(),
-                spec.mcpConfigFile().toString(), "fake-" + spec.agentId() + "-" + System.nanoTime(),
-                log(spec.agentId()).toString());
+        List<String> c = new java.util.ArrayList<>(List.of(java, "-cp", System.getProperty("java.class.path"),
+                FakeClaude.class.getName(), spec.mcpConfigFile().toString(),
+                "fake-" + spec.agentId() + "-" + System.nanoTime(), log(spec.agentId()).toString()));
+        if (refuseAuto && juno.model.Agent.AUTO.equals(spec.permissionMode())) c.add("REFUSE_AUTO");
+        return c;
     }
 
     @Override public Map<String, String> environment(LaunchSpec spec) { return Map.of(); }

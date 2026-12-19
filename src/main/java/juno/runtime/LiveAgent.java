@@ -18,6 +18,17 @@ public final class LiveAgent {
     Journal journal;
     /** What the running process was started with, to tell when a settings change needs a restart. */
     String launched;
+    /** The permission mode the running process was started with, and whether it has said anything yet. */
+    String launchedMode;
+    boolean heard;
+    /** The last message sent, with its notices: sent again when a launch in auto mode is refused (design §7.4). */
+    String lastSent;
+    /**
+     * Programs the agent's processes started (seen at each turn's end): one can outlive its process (a skill's
+     * mock-up server once Claude Code closed after the idle timeout), so they're ended when Juno closes or the agent is
+     * archived (design §10).
+     */
+    final java.util.Set<ProcessHandle> children = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** This process's clients of the host MCP servers, with the key's token (design §6). Gone with the process. */
     final Map<String, HostAccess.Upstream> upstreams = new LinkedHashMap<>();
     boolean stopRequested;

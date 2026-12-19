@@ -32,12 +32,12 @@ class PermissionRulesTest {
 
     @Test
     void bashPrefixRules() {
-        List<String> rules = List.of("Bash(npm install:*)", "Bash(git status)");
+        List<String> rules = List.of("Bash(npm install:*)", "Bash(npm test)");
         assertTrue(PermissionRules.allows(rules, "Bash", bash("npm install left-pad"), FOLDER));
         assertTrue(PermissionRules.allows(rules, "Bash", bash("npm install"), FOLDER));
         assertFalse(PermissionRules.allows(rules, "Bash", bash("npm installer"), FOLDER));
-        assertTrue(PermissionRules.allows(rules, "Bash", bash("git status"), FOLDER));
-        assertFalse(PermissionRules.allows(rules, "Bash", bash("git status --short"), FOLDER));
+        assertTrue(PermissionRules.allows(rules, "Bash", bash("npm test"), FOLDER));
+        assertFalse(PermissionRules.allows(rules, "Bash", bash("npm test --watch"), FOLDER));
     }
 
     @Test
@@ -119,6 +119,51 @@ class PermissionRulesTest {
         assertTrue(PermissionRules.broken("Bash(CHROME_BIN=\"/c/Program:*)"));
         assertFalse(PermissionRules.broken("Bash(npm test:*)"));
         assertFalse(PermissionRules.broken("Edit(**)"));
+    }
+
+    @Test
+    void onlyRealCommandsAreProposed() {
+        // Escaped quotes inside double quotes don't end them (these made Bash(\n",":*) and the like).
+        assertEquals("Bash(python3:*)", PermissionRules.propose("Bash",
+                bash("python3 -c \"import sys; print(\\\"a; b\\\"); x = \\\"\\\\n\\\".join([])\""), FOLDER).rule());
+        // A variable set on its own is not a command; the command after it is.
+        assertEquals("Bash(npx vitest:*)", PermissionRules.propose("Bash",
+                bash("W=.superpowers/sdd/x; S=\"C:/a b\"; npx vitest run $W"), FOLDER).rule());
+        // Loop and if keywords aren't programs.
+        assertEquals("Bash(docker rm:*)", PermissionRules.propose("Bash",
+                bash("for f in a b; do docker rm $f; done"), FOLDER).rule());
+        assertEquals("Bash(curl:*)", PermissionRules.propose("Bash",
+                bash("until curl -s localhost:8080; do sleep 1; done"), FOLDER).rule());
+        // Commands inside $( ) count; the variable they fill doesn't.
+        assertEquals("Bash(npm run:*)", PermissionRules.propose("Bash",
+                bash("ROOT=$(git rev-parse --show-toplevel) && cd \"$ROOT\" && npm run build"), FOLDER).rule());
+        assertEquals("Bash(docker exec:*)", PermissionRules.propose("Bash",
+                bash("docker exec db mysql -e \"$(cat q.sql | tr -d ';')\""), FOLDER).rule());
+    }
+
+    @Test
+    void readOnlyCommandsNeverAsk() {
+        for (String c : List.of("ls -la", "cd src && grep -rn foo . | head -20", "git status --short", "git log --oneline -5",
+                "cat a.txt 2>/dev/null | wc -l", "sed -n 1,20p a.txt", "find . -name '*.ts'", "git branch",
+                "echo \"$(git rev-parse HEAD)\"", "for f in *.md; do wc -l \"$f\"; done", "sed -n '/error/p;$p' log.txt",
+                "cat C:/work/repo/a.txt", "cat /c/work/repo/src/x.java", "cd src && cat ../README.md", "echo hi > /dev/null",
+                "ls C:/work/other", "diff <(sort a) <(sort b)")) {
+            assertTrue(PermissionRules.allows(List.of(), "Bash", bash(c), FOLDER, List.of(FOLDER, Path.of("C:/work/other"))), c);
+        }
+        for (String c : List.of("rm -rf build", "echo hi > a.txt", "sed -i s/a/b/ f", "find . -delete", "git commit -m x",
+                "git branch -D old", "ls && npm install", "sort -o out.txt in.txt", "cat a | tee b", "echo $(rm x)",
+                // Reading outside its folders: Claude Code asked for a reason.
+                "cat ~/.ssh/id_rsa", "cat C:/Users/me/.git-credentials", "git -C ../x diff --stat", "cd .. && cat secret",
+                "ls /", "cat $HOME/x", "find / -name id_rsa", "cd /etc && cat passwd", "for f in ~/.ssh/*; do cat \"$f\"; done",
+                // Running or writing something after all.
+                "sed -n '1e touch pwned' f", "sed -n 'w out.txt' f", "sed -n 's/a/b/w out' f", "git -c core.fsmonitor=./x status",
+                "git grep --open-files-in-pager=./x y", "git log --output=out.txt", "git diff --ext-diff", "rg --pre ./x y",
+                "sort --compress-program=x f", "tree -o out.txt", "echo hi > nullable.txt", "echo \"it's $(touch p)\"",
+                "diff <(touch p) f", "export PATH=.:$PATH && ls", "PATH=. ls", "GIT_PAGER=./x git log")) {
+            assertFalse(PermissionRules.allows(List.of(), "Bash", bash(c), FOLDER, List.of(FOLDER, Path.of("C:/work/other"))), c);
+        }
+        // A proposal leaves out the parts that only read.
+        assertEquals("Bash(npm test:*)", PermissionRules.propose("Bash", bash("cd app && npm test | tail -5"), FOLDER).rule());
     }
 
     @Test

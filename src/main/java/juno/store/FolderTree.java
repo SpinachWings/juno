@@ -71,6 +71,67 @@ public final class FolderTree {
         return entries;
     }
 
+    /** What {@link #findByName} found, and whether it stopped early (too many entries or matches). */
+    public record Found(List<Entry> entries, boolean cut) {}
+
+    /** Folders not searched by name: hidden like in the tree ({@code .git}…), or huge and generated. */
+    private static final java.util.Set<String> NOT_SEARCHED = java.util.Set.of("node_modules", "__pycache__", "venv");
+    static final int FIND_MAX_VISITED = 200_000;
+    static final int FIND_MAX_FOUND = 300;
+
+    /**
+     * Ctrl+F in the tree (design §9): files and folders anywhere in this folder whose name contains {@code query}, case
+     * ignored; names starting with it first, then shallower ones. Hidden entries and {@link #NOT_SEARCHED} folders are
+     * skipped.
+     */
+    public Found findByName(String query, java.util.function.BooleanSupplier cancelled) {
+        String q = query.strip().toLowerCase(Locale.ROOT);
+        List<Entry> out = new ArrayList<>();
+        if (q.isEmpty() || !exists()) return new Found(out, false);
+        boolean[] cut = {false};
+        int[] visited = {0};
+        try {
+            Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<>() {
+                @Override public java.nio.file.FileVisitResult preVisitDirectory(Path dir,
+                        java.nio.file.attribute.BasicFileAttributes a) {
+                    if (dir.equals(root)) return java.nio.file.FileVisitResult.CONTINUE;
+                    String n = dir.getFileName().toString();
+                    if (n.startsWith(".") || NOT_SEARCHED.contains(n)) return java.nio.file.FileVisitResult.SKIP_SUBTREE;
+                    return visit(dir, n, true);
+                }
+
+                @Override public java.nio.file.FileVisitResult visitFile(Path file,
+                        java.nio.file.attribute.BasicFileAttributes a) {
+                    String n = file.getFileName().toString();
+                    if (n.startsWith(".") || !a.isRegularFile()) return java.nio.file.FileVisitResult.CONTINUE;
+                    return visit(file, n, false);
+                }
+
+                private java.nio.file.FileVisitResult visit(Path p, String name, boolean folder) {
+                    if (cancelled.getAsBoolean()) return java.nio.file.FileVisitResult.TERMINATE;
+                    if (++visited[0] > FIND_MAX_VISITED || out.size() >= FIND_MAX_FOUND) {
+                        cut[0] = true;
+                        return java.nio.file.FileVisitResult.TERMINATE;
+                    }
+                    if (name.toLowerCase(Locale.ROOT).contains(q)) {
+                        out.add(new Entry(root.relativize(p).toString().replace('\\', '/'), name, folder));
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException e) {
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException e) {
+            // what was found so far
+        }
+        out.sort(Comparator.comparing((Entry e) -> !e.name().toLowerCase(Locale.ROOT).startsWith(q))
+                .thenComparingInt(e -> e.path().split("/").length)
+                .thenComparing(e -> e.path().toLowerCase(Locale.ROOT)));
+        return new Found(out, cut[0]);
+    }
+
     public String read(String rel) {
         Path p = resolve(rel);
         try {

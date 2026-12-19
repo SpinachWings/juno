@@ -30,6 +30,8 @@ public final class AgentProcess {
     private final Path log;
     private final Deque<String> stderrTail = new ArrayDeque<>();
     private volatile boolean stopping;
+    /** The output and error readers: they write the log's last lines after the process ends. */
+    private final List<Thread> readers = new java.util.ArrayList<>();
 
     private AgentProcess(Process process, Provider.StreamParser parser, Path log) {
         this.process = process;
@@ -62,6 +64,8 @@ public final class AgentProcess {
         Thread err = new Thread(ap::readErrors, "juno-agent-err-" + spec.agentId());
         err.setDaemon(true);
         err.start();
+        ap.readers.add(out);
+        ap.readers.add(err);
         return ap;
     }
 
@@ -133,6 +137,11 @@ public final class AgentProcess {
         return process.isAlive();
     }
 
+    /** The programs the process has started and that are still running (a shell, a server a skill started). */
+    public List<ProcessHandle> children() {
+        return process.descendants().toList();
+    }
+
     /** Ends the process and its children (a {@code cmd.exe} wrapper's child too). */
     public void kill() {
         stopping = true;
@@ -159,8 +168,13 @@ public final class AgentProcess {
 
     /** Waits up to {@code ms} for the process to have ended (after {@link #kill()}). */
     public void awaitExit(long ms) {
+        long until = System.currentTimeMillis() + Math.max(0, ms);
         try {
             process.waitFor(Math.max(0, ms), java.util.concurrent.TimeUnit.MILLISECONDS);
+            // And its readers, so nothing is written to the log once Juno is gone.
+            for (Thread t : readers) {
+                if (t != Thread.currentThread()) t.join(Math.max(1, until - System.currentTimeMillis()));
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

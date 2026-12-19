@@ -161,7 +161,11 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         login.cancel();
         closed = true;
         for (LiveAgent l : live.values()) {
-            if (l.process != null) l.process.kill();
+            if (l.process != null) {
+                noteChildren(l);
+                l.process.kill();
+            }
+            endChildren(l);
             if (l.agent.turnOpen) l.agent.interruptReason = "Juno was closed";
             cleanRun(l);
             l.journal.close();
@@ -175,6 +179,8 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             if (p.alive()) p.kill();
             p.awaitExit(until - System.currentTimeMillis());
         }
+        // What the processes held while they ran (a skill copy in use) can go now.
+        for (LiveAgent l : live.values()) cleanRun(l);
     }
 
     public void addListener(Listener l) {
@@ -233,9 +239,17 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
 
     // ---------------------------------------------------------------- creating and editing
 
-    /** What an agent is set up with (design §7.5). */
+    /**
+     * What an agent is set up with (design §7.5). {@code permissionMode}: null keeps what the agent has (auto for a
+     * new one).
+     */
     public record AgentSetup(String name, String colour, List<String> folders, String model, String effort,
-                             String githubKeyId, String gitlabKeyId) {}
+                             String githubKeyId, String gitlabKeyId, String permissionMode) {
+        public AgentSetup(String name, String colour, List<String> folders, String model, String effort,
+                          String githubKeyId, String gitlabKeyId) {
+            this(name, colour, folders, model, effort, githubKeyId, gitlabKeyId, null);
+        }
+    }
 
     public Agent create(AgentSetup s) {
         String problem = nameProblem(null, s.name());
@@ -245,6 +259,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         a.created = System.currentTimeMillis();
         a.statusSince = a.created;
         a.conversationId = newConversationId();
+        a.permissionModeShown = true; // chosen in the editor that made it
         apply(a, s);
         LiveAgent l = new LiveAgent(a);
         l.journal = new Journal(journalFile(a));
@@ -272,6 +287,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             a.folders = new ArrayList<>(s.folders().stream().map(String::strip).filter(f -> !f.isEmpty()).distinct().toList());
             a.githubKeyId = blankToNull(s.githubKeyId());
             a.gitlabKeyId = blankToNull(s.gitlabKeyId());
+            if (s.permissionMode() != null) a.permissionMode = s.permissionMode();
         }
         a.colour = s.colour() == null || s.colour().isBlank() ? a.colour : s.colour();
         a.model = s.model() == null ? "" : s.model().strip();
@@ -321,14 +337,16 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         Agent a = l.agent;
         if (!ensureProcess(l)) return;
         String sent = text;
-        if (!a.notices.isEmpty()) {
-            // Notices ride along with the next message (link changes, the loop guard).
+        // Notices ride along with the next message (link changes, the loop guard), but never in front of /compact:
+        // Claude Code runs a command only when it is the whole message, so they wait for the message after it.
+        if (!a.notices.isEmpty() && !from.equals("compact")) {
             String notes = String.join("\n\n", a.notices);
             a.notices.clear();
             record(l, new AgentEvent.UserText(notes, "notice"));
             sent = notes + "\n\n" + text;
         }
         record(l, new AgentEvent.UserText(text, from));
+        l.lastSent = sent;
         l.process.send(provider.userMessage(sent));
         l.stopRequested = false;
         a.turnOpen = true;
@@ -373,7 +391,12 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             AtomicFiles.writeString(mcpFile, provider.mcpConfig(mcp.url(), l.token, hostServers));
             Path helper = run.resolve("git-credential.sh");
             AtomicFiles.writeString(helper, GitAccess.helperScript(mcp.credentialUrl(), l.token));
-            Path plugins = juno ? null : provider.writeSkills(run.resolve("plugins"), skillSets());
+            // Skills go into a folder of this launch's own: a program an agent started from an earlier copy (the
+            // brainstorming skill's mock-up server runs from its scripts folder, for hours) can hold that copy, and
+            // Windows can't delete a folder in use. Old copies are cleared when they can be (design §10).
+            clearOldPlugins(run);
+            Path plugins = juno ? null
+                    : provider.writeSkills(run.resolve("plugins-" + System.currentTimeMillis()), skillSets());
             List<String> allowed = new ArrayList<>();
             for (String tool : JunoMcpServer.TOOLS) {
                 if (!tool.equals("request_permission") && orchestration.refusal(a, tool) == null) {
@@ -381,12 +404,27 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
                 }
             }
             if (!juno) allowed.addAll(host.readRules(a));
+            if (!juno) allowed.add(ownFileRules(a).get(0)); // Claude Code's Read rules cover Grep and Glob too
             a.rules.forEach(r -> allowed.add(r.rule));
             Path permissions = run.resolve("permissions.json");
             AtomicFiles.writeString(permissions, provider.permissionSettings(allowed, juno ? JUNO_DISALLOWED : List.of()));
+            // Auto falls back to Ask once Claude Code has refused it (an account or model without auto mode).
+            String mode = juno ? Agent.ASK
+                    : Agent.AUTO.equals(a.permissionMode) && autoRefused != null ? Agent.ASK : a.permissionMode;
+            if (!juno && !a.permissionModeShown) {
+                notice(l, a.name + " now runs in " + modeName(a.permissionMode) + " mode: " + switch (String.valueOf(a.permissionMode)) {
+                    case Agent.ASK -> "a card for anything not always allowed.";
+                    case Agent.FULL -> "nothing asks.";
+                    default -> "Claude Code's auto mode runs routine actions and asks you about the rest.";
+                } + " Change it with ⋯ → Permissions.", "info");
+                a.permissionModeShown = true;
+                store.save(a);
+            }
             Provider.LaunchSpec spec = new Provider.LaunchSpec(exe, folders.get(0), folders.subList(1, folders.size()),
                     a.model, a.effort, permissions, sys, mcpFile, juno, plugins,
-                    a.sessionId, a.id, juno ? Map.of() : host.gitEnvironment(a, helper), !juno);
+                    a.sessionId, a.id, juno ? Map.of() : host.gitEnvironment(a, helper), !juno, mode);
+            l.launchedMode = mode;
+            l.heard = false;
             AgentProcess[] self = new AgentProcess[1];
             l.process = self[0] = AgentProcess.start(provider, spec,
                     home.logsDir(a.id).resolve(a.conversationId + ".log"), e -> onEvent(l, self[0], e));
@@ -405,6 +443,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
     /** What a launch depends on: a change restarts the process at the next message. */
     private String launchFingerprint(Agent a) {
         return String.join("|", a.folders) + "|" + a.model + "|" + a.effort + "|" + a.githubKeyId + "|" + a.gitlabKeyId
+                + "|" + a.permissionMode
                 + "|" + settings.get().effectiveClaudePath() + "|"
                 + String.join(",", settings.get().skillPacks.stream().map(p -> p.id).toList());
     }
@@ -503,10 +542,64 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
     }
 
     /** A PR/MR was opened through the host proxy: it goes into the PRs tab until the user closes it (design §9). */
-    void prOpened(LiveAgent l, Key.Kind kind, JsonNode sent, JsonNode result) {
-        PullRequestEntry e = PullRequestEntry.fromOpen(kind, sent, result, l.agent);
+    void prOpened(LiveAgent l, String host, Key.Kind kind, JsonNode sent, JsonNode result) {
+        PullRequestEntry e = PullRequestEntry.fromOpen(kind, host, sent, result, l.agent);
         prs.add(e);
         listeners.forEach(Listener::prsChanged);
+    }
+
+    /**
+     * {@code add_pr}: a PR/MR the agent opened some other way goes into the PRs tab, if its repository is one of the
+     * agent's folders' remotes (design §9); otherwise the agent is told to ask the user to add the folder.
+     */
+    JunoMcpServer.Reply prAddedByAgent(LiveAgent l, String url, String title, String branch) {
+        String link = PullRequestEntry.linkIn(url);
+        if (link.isBlank()) return JunoMcpServer.Reply.refused(AgentPrompts.result("add_pr", "not-a-link", Map.of("url", url)));
+        PullRequestEntry e = PullRequestEntry.fromLink(link, title, branch, l.agent);
+        String what = (e.repo + " " + e.number).strip();
+        if (prs.list().stream().anyMatch(p -> p.url.equalsIgnoreCase(link))) {
+            return JunoMcpServer.Reply.ok(AgentPrompts.result("add_pr", "already", Map.of("what", what)));
+        }
+        boolean mine = false;
+        for (Path f : folders(l.agent)) {
+            if (!mine && Files.isDirectory(f)) mine = repositoryOf(f, link, e.branch);
+        }
+        if (!mine) {
+            return JunoMcpServer.Reply.refused(AgentPrompts.result("add_pr", "outside-folders", Map.of("repo", e.repo)));
+        }
+        prs.add(e);
+        listeners.forEach(Listener::prsChanged);
+        return JunoMcpServer.Reply.ok(AgentPrompts.result("add_pr", "added", Map.of("what", what)));
+    }
+
+    /**
+     * Whether the PR/MR at {@code link} belongs to the repository in {@code folder}: one of its remotes names the same
+     * {@code owner/repo} (on any host name, so an SSH alias like {@code git@work-gitlab:group/app} counts), or it is a
+     * fork of it (a remote with the same repository name) that has the PR's branch.
+     */
+    static boolean repositoryOf(Path folder, String link, String branch) {
+        String want = PullRequestEntry.repoKeyOfLink(link);
+        String wantPath = want.substring(want.indexOf('/') + 1);
+        String wantName = want.substring(want.lastIndexOf('/') + 1);
+        boolean sameName = false;
+        try {
+            for (String line : Git.run(folder, "remote", "-v").split("\n")) {
+                String[] w = line.strip().split("\\s+");
+                if (w.length < 2) continue;
+                String key = PullRequestEntry.repoKeyOfRemote(w[1]);
+                if (key.isEmpty()) continue;
+                if (key.equals(want) || key.substring(key.indexOf('/') + 1).equals(wantPath)) return true;
+                if (key.substring(key.lastIndexOf('/') + 1).equals(wantName)) sameName = true;
+            }
+            if (!sameName || branch == null || branch.isBlank()) return false;
+            for (String ref : Git.run(folder, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes").split("\n")) {
+                String r = ref.strip();
+                if (r.equals("refs/heads/" + branch) || (r.startsWith("refs/remotes/") && r.endsWith("/" + branch))) return true;
+            }
+        } catch (IOException ex) {
+            // not a repository
+        }
+        return false;
     }
 
     /** The PRs/MRs agents opened that you have not closed yet. */
@@ -537,6 +630,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             if (from != null && from != l.process) return;
             Agent a = l.agent;
             l.lastActivity = System.currentTimeMillis();
+            if (!(e instanceof AgentEvent.Exited)) l.heard = true;
             switch (e) {
                 case AgentEvent.SessionStarted s -> {
                     // The journal records which sessions hold this conversation's memory (design §7.6); not shown.
@@ -557,7 +651,10 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
                     return; // background work doesn't hold the turn open; its later output opens a new one
                 }
                 case AgentEvent.Usage u -> usage(l, u);
-                case AgentEvent.Result r -> closeTurn(l, r);
+                case AgentEvent.Result r -> {
+                    closeTurn(l, r);
+                    if (l.process != null) noteChildren(l);
+                }
                 case AgentEvent.Exited x -> {
                     exited(l, x);
                     return;
@@ -568,6 +665,9 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
                 }
                 case AgentEvent.ToolUse t -> {
                     if (!a.turnOpen) openTurn(l);
+                }
+                case AgentEvent.ToolResult t -> {
+                    if (t.error()) expirePermission(l, t.toolUseId(), shortError(t.text()));
                 }
                 default -> { }
             }
@@ -682,6 +782,17 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         cancelPermissions(l, "the process ended");
         cleanRun(l);
         l.process = null;
+        if (!expected && Agent.AUTO.equals(l.launchedMode) && !l.heard && refusesAuto(x.detail())) {
+            // Claude Code refused auto mode before saying anything: Ask from now on, and the message goes again.
+            autoRefused = AgentPrompts.oneLine(x.detail());
+            notice(l, "Claude Code refused auto mode (" + autoRefused + "), so agents set to Auto run in Ask mode until "
+                    + "Juno restarts.", "warn");
+            if (a.turnOpen && l.lastSent != null && ensureProcess(l)) {
+                l.process.send(provider.userMessage(l.lastSent));
+                listeners.forEach(z -> z.changed(a));
+                return;
+            }
+        }
         if (!expected && a.turnOpen) {
             String why = x.detail() == null || x.detail().isBlank()
                     ? "the process ended unexpectedly (exit " + x.code() + ")" : launchError(x.detail());
@@ -696,6 +807,19 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
                     + (x.detail() == null || x.detail().isBlank() ? "." : ": " + AgentPrompts.oneLine(x.detail())), "warn"));
         }
         listeners.forEach(z -> z.changed(a));
+    }
+
+    /** Why Claude Code refused auto mode this run (Agent.AUTO launches as Ask meanwhile), or null. */
+    private volatile String autoRefused;
+
+    /** An error at launch that is about auto mode (not available for the account or model, or an unknown choice). */
+    static boolean refusesAuto(String stderr) {
+        String d = stderr == null ? "" : stderr.toLowerCase(java.util.Locale.ROOT);
+        return d.contains("auto") && (d.contains("permission") || d.contains("mode"));
+    }
+
+    private static String modeName(String mode) {
+        return Agent.ASK.equals(mode) ? "Ask" : Agent.FULL.equals(mode) ? "Full access" : "Auto";
     }
 
     /** "if a launch fails on an unknown flag, the error names the flag and the version" (design §10). */
@@ -890,6 +1014,15 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
 
     static final int RECAP_CHARS = 12_000;
 
+    /** The gist of a tool error for a closed card: "The operation timed out", without Claude Code's tags. */
+    private static String shortError(String text) {
+        String t = text == null ? "" : text.replaceAll("</?tool_use_error>", "").strip();
+        int colon = t.indexOf("): ");
+        if (t.startsWith("Error calling tool") && colon > 0) t = t.substring(colon + 3);
+        if (t.isEmpty()) t = "Claude Code stopped waiting";
+        return t.length() <= 120 ? t : t.substring(0, 120) + " …";
+    }
+
     private static String shorten(String text) {
         String t = text.strip();
         return t.length() <= 800 ? t : t.substring(0, 800) + " …";
@@ -913,19 +1046,22 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         Path folder = folders(a).get(0);
         boolean question = tool.equals(LiveAgent.QUESTION_TOOL);
         List<String> rules = ruleStrings(a);
+        rules.addAll(ownFileRules(a));
         // Together: each part of a compound command may be allowed by a different rule. A question always waits.
-        if (!question && PermissionRules.allows(rules, tool, input, folder)) return allow(input);
+        if (!question && PermissionRules.allows(rules, tool, input, folder, folders(a))) return allow(input);
         PermissionRules.Proposal proposal = question ? new PermissionRules.Proposal("", "a question for you")
-                : PermissionRules.propose(tool, input, folder, rules);
+                : PermissionRules.propose(tool, input, folder, rules, folders(a));
         String id = toolUseId == null || toolUseId.isBlank() ? UUID.randomUUID().toString() : toolUseId;
         LiveAgent.PendingPermission pending = new LiveAgent.PendingPermission(id, tool, input, proposal.rule(),
                 proposal.description());
         synchronized (this) {
+            record(l, new AgentEvent.Permission(id, tool, input.toString(), proposal.rule(), proposal.description(), null));
+            setStatus(l, Status.PERMISSION, question ? "a question for you" : tool);
+            // Seen as waiting only once the status says so.
             synchronized (l.permissions) {
                 l.permissions.put(id, pending);
             }
-            record(l, new AgentEvent.Permission(id, tool, input.toString(), proposal.rule(), proposal.description(), null));
-            setStatus(l, Status.PERMISSION, question ? "a question for you" : tool);
+            listeners.forEach(x -> x.changed(a));
             a.unread = true;
             store.save(a);
         }
@@ -974,7 +1110,7 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             List<String> rules = ruleStrings(a);
             Path folder = folders(a).get(0);
             for (LiveAgent.PendingPermission other : l.pendingPermissions()) {
-                if (other == pp || !PermissionRules.allows(rules, other.tool, other.input, folder)) continue;
+                if (other == pp || !PermissionRules.allows(rules, other.tool, other.input, folder, folders(a))) continue;
                 record(l, new AgentEvent.Permission(other.id, other.tool, other.input.toString(), other.proposedRule,
                         other.proposedDescription, "allowed by a rule for " + a.name));
                 other.answer.complete(allow(other.input));
@@ -998,11 +1134,64 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
      * Returns an error for the pane, or null.
      */
     public synchronized String answerQuestion(Agent a, String requestId, Map<String, String> answers) {
+        return answerQuestion(a, requestId, answers, null);
+    }
+
+    /**
+     * A message typed in the pane's input while a question waits: the user's own reply to all of its questions, not
+     * one of the choices (as in Claude Code). Null if done, else why not.
+     */
+    public synchronized String replyToQuestion(Agent a, String requestId, String reply) {
+        return answerQuestion(a, requestId, null, reply);
+    }
+
+    /**
+     * A message typed while permission cards wait (design §7.4): the agent is blocked on them and reads nothing else
+     * until they're answered, so the message goes to it as the answer: not run, and what the user said instead (as
+     * "No, and tell Claude what to do differently" in Claude Code). False if no card waits.
+     */
+    public synchronized boolean interjectOnPermissions(Agent a, String text) {
+        LiveAgent l = live.get(a.id);
+        if (l == null) return false;
+        List<LiveAgent.PendingPermission> waiting = l.pendingPermissions().stream().filter(p -> !p.question()).toList();
+        if (waiting.isEmpty()) return false;
+        record(l, new AgentEvent.UserText(text, "user"));
+        for (LiveAgent.PendingPermission pp : waiting) {
+            record(l, new AgentEvent.Permission(pp.id, pp.tool, pp.input.toString(), pp.proposedRule,
+                    pp.proposedDescription, "not run: you wrote instead"));
+            pp.answer.complete(deny(AgentPrompts.result("request_permission", "interjected", Map.of("reply", text.strip()))));
+        }
+        if (l.pendingPermissions().isEmpty() && a.turnOpen) setStatus(l, Status.WORKING, "");
+        store.save(a);
+        return true;
+    }
+
+    /**
+     * Claude Code gave up waiting on a card (its result for that tool came back first, e.g. a timeout): the card is
+     * closed, so nothing typed or chosen later goes to a request no one is waiting on.
+     */
+    private void expirePermission(LiveAgent l, String toolUseId, String why) {
+        LiveAgent.PendingPermission pp;
+        synchronized (l.permissions) {
+            pp = l.permissions.remove(toolUseId);
+        }
+        if (pp == null || pp.answer.isDone()) return;
+        record(l, new AgentEvent.Permission(pp.id, pp.tool, pp.input.toString(), pp.proposedRule,
+                pp.proposedDescription, "expired: " + why));
+        pp.answer.complete(deny(AgentPrompts.result("request_permission", "cancelled", Map.of("reason", why))));
+        if (l.pendingPermissions().isEmpty() && l.agent.turnOpen) setStatus(l, Status.WORKING, "");
+        else listeners.forEach(x -> x.changed(l.agent));
+    }
+
+    private String answerQuestion(Agent a, String requestId, Map<String, String> answers, String reply) {
         LiveAgent l = live.get(a.id);
         LiveAgent.PendingPermission pp = l == null ? null : l.permissions.get(requestId);
         if (pp == null || !pp.question() || pp.answer.isDone()) return "There's no question waiting.";
         String outcome;
-        if (answers == null) {
+        if (reply != null) {
+            outcome = "replied: " + reply.strip();
+            pp.answer.complete(deny(AgentPrompts.result("request_permission", "replied", Map.of("reply", reply.strip()))));
+        } else if (answers == null) {
             outcome = "skipped";
             pp.answer.complete(deny(AgentPrompts.result("request_permission", "skipped", Map.of())));
         } else {
@@ -1022,6 +1211,16 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         if (l.pendingPermissions().isEmpty() && a.turnOpen) setStatus(l, Status.WORKING, "");
         store.save(a);
         return null;
+    }
+
+    /**
+     * Reading the skills Juno copied for it never asks: a skill reading its own files is part of using it (design
+     * §7.4). Only the skill copies: the rest of its run folder holds its tokens ({@code mcp.json}, the git helper).
+     */
+    List<String> ownFileRules(Agent a) {
+        String run = home.agentRunDir(a.id).toAbsolutePath().normalize().toString().replace('\\', '/').replaceFirst("^/", "");
+        String skills = "//" + run + "/plugins-*/**";
+        return List.of("Read(" + skills + ")", "Grep(" + skills + ")", "Glob(" + skills + ")");
     }
 
     /** The agent's "always allow" rules, as strings. */
@@ -1072,8 +1271,11 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         if (l.process != null) {
             AgentProcess p = l.process;
             l.process = null;
+            noteChildren(l);
             p.kill();
+            p.awaitExit(3_000); // its folder moves next: nothing of it may still have files open (Windows)
         }
+        endChildren(l);
         cleanRun(l);
         l.journal.close();
         a.turnOpen = false;
@@ -1217,9 +1419,30 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
         if (l.process != null) {
             AgentProcess p = l.process;
             l.process = null;
+            noteChildren(l); // they may outlive it: ended when Juno closes or the agent is archived
             p.close();
         }
         cleanRun(l);
+    }
+
+    /** Remembers the programs the agent's process has running now (see {@link LiveAgent#children}). */
+    private static void noteChildren(LiveAgent l) {
+        AgentProcess p = l.process;
+        if (p == null) return;
+        try {
+            l.children.removeIf(h -> !h.isAlive());
+            l.children.addAll(p.children());
+        } catch (RuntimeException e) {
+            // the system wouldn't list them: nothing remembered this time
+        }
+    }
+
+    /** Ends the programs the agent started that are still running (the handles know their start time: no stranger). */
+    private static void endChildren(LiveAgent l) {
+        for (ProcessHandle h : l.children) {
+            if (h.isAlive()) h.destroyForcibly();
+        }
+        l.children.clear();
     }
 
     /** The per-process files hold the MCP token: deleted when the process ends (design §12). */
@@ -1230,11 +1453,43 @@ public final class AgentRuntime implements JunoMcpServer.Calls {
             l.upstreams.clear();
         }
         Path run = home.agentRunDir(l.agent.id);
-        try {
-            if (Files.exists(run)) deleteTree(run);
+        // Everything that can go goes (the token files first of all); a skill folder still in use stays until later.
+        List<Path> left = deleteWhatCan(run);
+        if (!left.isEmpty()) System.err.println("Left in " + run + " for now (in use): " + left.size() + " entries");
+    }
+
+    /** Skill copies of earlier launches, left because something still used them: removed if they can be now. */
+    private static void clearOldPlugins(Path run) {
+        try (var s = Files.list(run)) {
+            for (Path p : s.filter(p -> p.getFileName().toString().startsWith("plugins")).toList()) deleteWhatCan(p);
         } catch (IOException e) {
-            System.err.println("Couldn't clean " + run + ": " + e.getMessage());
+            // tried again at the next launch
         }
+    }
+
+    /**
+     * Deletes {@code dir} and everything in it that can be deleted, carrying on past what can't (a file or folder in
+     * use on Windows). Returns what is left.
+     */
+    static List<Path> deleteWhatCan(Path dir) {
+        List<Path> left = new ArrayList<>();
+        if (!Files.exists(dir)) return left;
+        List<Path> all;
+        try (var walk = Files.walk(dir)) {
+            all = walk.sorted(Comparator.reverseOrder()).toList();
+        } catch (IOException | java.io.UncheckedIOException e) {
+            left.add(dir);
+            return left;
+        }
+        for (Path p : all) {
+            try {
+                p.toFile().setWritable(true);
+                Files.deleteIfExists(p);
+            } catch (IOException e) {
+                left.add(p);
+            }
+        }
+        return left;
     }
 
     void setStatus(LiveAgent l, Status s, String detail) {

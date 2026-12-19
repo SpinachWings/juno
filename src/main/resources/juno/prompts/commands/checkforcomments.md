@@ -10,7 +10,7 @@ Check the review comments on the PR/MR for your branch. Nothing changes until I'
      say there is none.
    If you can't read the PR/MR's comments even with the link, say so and stop.
 2. Fetch every unresolved review thread on it, people's and agents'. An agent's comment starts with
-   "🤖 <name>:". Leave out threads whose latest comment is your own reply, and list them at the end as
+   "🤖 Claude:". Leave out threads whose latest comment is such a reply, and list them at the end as
    "already answered".
 3. Show the full numbered list, grouped by file: number, `file:line`, who wrote it (name; person or agent), and a
    one-line gist.
@@ -24,7 +24,7 @@ Check the review comments on the PR/MR for your branch. Nothing changes until I'
 5. When every comment is decided: make the changes, build and test the way this project does, and fix failures,
    then commit and push.
 6. Draft the replies: for each fixed comment, what you changed and the commit; for each "reply only", the reply.
-   Skipped comments get no reply. Every reply starts with "🤖 {{agent_name}}:". Show me all of
+   Skipped comments get no reply. Every reply starts with "🤖 Claude:". Show me all of
    them and post only after I approve (I may edit or drop any). Never resolve a thread.
 7. Finish with how many were fixed, replied to and skipped, and the commit you pushed.
 {{#args}}

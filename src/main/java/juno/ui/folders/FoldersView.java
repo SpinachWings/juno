@@ -116,11 +116,21 @@ public final class FoldersView {
     private final List<FolderTree> trees = new ArrayList<>();
     /** The worktrees of each listed folder's repository, re-read every few seconds (an agent may add one). */
     private final Map<Path, List<Git.Worktree>> worktrees = new ConcurrentHashMap<>();
-    private final javafx.animation.Timeline worktreeScan = new javafx.animation.Timeline(
-            new javafx.animation.KeyFrame(javafx.util.Duration.seconds(10), e -> scanWorktrees()));
-    /** Open files are looked at every two seconds: one deleted elsewhere (an agent, Explorer) closes its tab. */
-    private final javafx.animation.Timeline diskCheck = new javafx.animation.Timeline(
-            new javafx.animation.KeyFrame(javafx.util.Duration.seconds(2), e -> { if (this.showing && !this.busy) checkTabs(); }));
+    /**
+     * The worktree scan (every 10 s) and the look at open files (every 2 s; one deleted elsewhere closes its tab).
+     * Not JavaFX timelines: a repeating timeline runs every cycle it missed, so after hours asleep it ran thousands of
+     * scans at once (each starting git) and froze the window and the computer; it also kept JavaFX drawing 60 times a
+     * second. A fixed delay runs once after a gap, and a run is never queued while the last one is still waiting.
+     */
+    private final java.util.concurrent.ScheduledExecutorService ticker =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "juno-folders-ticker");
+                t.setDaemon(true);
+                return t;
+            });
+    private final java.util.concurrent.atomic.AtomicBoolean scanQueued = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicBoolean scanRunning = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicBoolean diskQueued = new java.util.concurrent.atomic.AtomicBoolean();
     /** What Ctrl+C / Ctrl+X (or Copy / Cut) took: a file or folder, pasted with Ctrl+V or Paste. */
     private Path copied;
     /** Whether {@link #copied} was cut: pasting moves it, and it shows faded until then. */
@@ -141,6 +151,15 @@ public final class FoldersView {
     });
     private boolean busy;
     private final Label working = Ui.dim("");
+    /** Ctrl+F in the tree (design §9): a file-name search within one listed folder, shown in place of the tree. */
+    private final VBox finder = new VBox(6);
+    private final javafx.scene.control.TextField findField = new javafx.scene.control.TextField();
+    private final Label findInfo = Ui.dim("");
+    private final javafx.scene.control.ListView<FolderTree.Entry> findResults = new javafx.scene.control.ListView<>();
+    private final javafx.animation.PauseTransition findDelay = new javafx.animation.PauseTransition(javafx.util.Duration.millis(200));
+    private FolderTree findIn;
+    /** Bumped by each search, so a slower earlier one can't overwrite a later one's results. */
+    private volatile int findRun;
 
     public FoldersView(AppContext ctx, BoardView board) {
         this.ctx = ctx;
@@ -193,13 +212,18 @@ public final class FoldersView {
             else if (e.getCode() == KeyCode.ENTER) openSelected();
             else if (e.getCode() == KeyCode.DELETE) delete(selectedItem());
             else if (e.getCode() == KeyCode.F2) rename(selectedItem());
+            else if (e.isShortcutDown() && e.getCode() == KeyCode.F) {
+                e.consume();
+                openFinder();
+            }
         });
         tree.setOnMouseClicked(e -> { // a folder opens and closes by itself on a double-click
             Item v = selectedItem();
             if (e.getClickCount() == 2 && v != null && !v.folder()) openFile(v);
         });
         VBox.setVgrow(tree, Priority.ALWAYS);
-        treeBox.getChildren().addAll(treeBar, tree);
+        buildFinder();
+        treeBox.getChildren().addAll(treeBar, finder, tree);
         treeBox.setPadding(new Insets(8));
         treeBox.getStyleClass().add("side-list");
         treeBox.setMinWidth(180);
@@ -244,10 +268,9 @@ public final class FoldersView {
             }
         });
 
-        worktreeScan.setCycleCount(javafx.animation.Animation.INDEFINITE);
-        worktreeScan.play();
-        diskCheck.setCycleCount(javafx.animation.Animation.INDEFINITE);
-        diskCheck.play();
+        ticker.scheduleWithFixedDelay(() -> onFx(scanQueued, this::scanWorktrees), 10, 10, java.util.concurrent.TimeUnit.SECONDS);
+        ticker.scheduleWithFixedDelay(() -> onFx(diskQueued, () -> { if (showing && !busy) checkTabs(); }),
+                2, 2, java.util.concurrent.TimeUnit.SECONDS);
         ctx.onSaved(() -> { if (showing) Platform.runLater(this::open); });
         ctx.runtime.addListener(new AgentRuntime.Listener() {
             @Override public void agentsChanged() {
@@ -284,6 +307,7 @@ public final class FoldersView {
     /** Juno is closing: edits are saved, and what was deleted here goes to the system trash. */
     public void close() {
         flush();
+        ticker.shutdownNow();
         fileWork.shutdown(); // a move or copy under way finishes first
         try {
             fileWork.awaitTermination(5, java.util.concurrent.TimeUnit.MINUTES);
@@ -434,6 +458,117 @@ public final class FoldersView {
             }
         }
         return null;
+    }
+
+    // ---------------------------------------------------------------- Ctrl+F in the tree
+
+    private void buildFinder() {
+        findField.setPromptText("File or folder name");
+        findField.getStyleClass().add("find-field");
+        Button close = Ui.button("✕", this::closeFinder);
+        Ui.withTip(close, "Close the search and go back to the tree (Esc)");
+        HBox row = new HBox(6, findField, close);
+        HBox.setHgrow(findField, Priority.ALWAYS);
+        row.setAlignment(Pos.CENTER_LEFT);
+        findInfo.setWrapText(true);
+        findResults.setCellFactory(v -> new javafx.scene.control.ListCell<>() {
+            { Ui.fit(this); }
+            @Override protected void updateItem(FolderTree.Entry e, boolean empty) {
+                super.updateItem(e, empty);
+                if (empty || e == null) {
+                    setText(null);
+                    setTooltip(null);
+                    return;
+                }
+                setText((e.folder() ? "▸ " : "   ") + e.path());
+                setTooltip(new Tooltip(findIn == null ? e.path() : findIn.root().resolve(e.path()).toString()));
+            }
+        });
+        VBox.setVgrow(findResults, Priority.ALWAYS);
+        finder.getChildren().addAll(row, findInfo, findResults);
+        finder.setVisible(false);
+        finder.managedProperty().bind(finder.visibleProperty());
+        VBox.setVgrow(finder, Priority.ALWAYS);
+        tree.managedProperty().bind(tree.visibleProperty());
+        findDelay.setOnFinished(e -> runFind());
+        findField.textProperty().addListener((o, a, b) -> findDelay.playFromStart());
+        findField.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.ESCAPE) closeFinder();
+            else if (e.getCode() == KeyCode.DOWN && !findResults.getItems().isEmpty()) {
+                findResults.requestFocus();
+                findResults.getSelectionModel().selectFirst();
+                e.consume();
+            } else if (e.getCode() == KeyCode.ENTER) {
+                if (findResults.getSelectionModel().isEmpty()) findResults.getSelectionModel().selectFirst();
+                openFound();
+            }
+        });
+        findResults.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.ESCAPE) closeFinder();
+            else if (e.getCode() == KeyCode.ENTER) openFound();
+        });
+        findResults.setOnMouseClicked(e -> { if (e.getClickCount() == 2) openFound(); });
+    }
+
+    /** Ctrl+F with the tree focused: search the names in the listed folder of the selected row (or the only one). */
+    void openFinder() {
+        Item sel = selectedItem();
+        FolderTree in = sel != null ? sel.tree() : trees.size() == 1 ? trees.get(0) : null;
+        if (in == null) {
+            Ui.info(window(), "Find a file", "Select a row in one of the listed folders first: the search looks only "
+                    + "inside that folder.");
+            return;
+        }
+        boolean same = in.equals(findIn) && finder.isVisible();
+        findIn = in;
+        findField.setPromptText("Find in " + in.root().getFileName());
+        finder.setVisible(true);
+        tree.setVisible(false);
+        if (!same) {
+            findResults.getItems().clear();
+            findInfo.setText("Names containing what you type, anywhere in " + in.root() + ".");
+            runFind();
+        }
+        findField.requestFocus();
+        findField.selectAll();
+    }
+
+    private void closeFinder() {
+        findRun++;
+        finder.setVisible(false);
+        tree.setVisible(true);
+        tree.requestFocus();
+    }
+
+    private void runFind() {
+        FolderTree in = findIn;
+        String q = findField.getText();
+        int run = ++findRun;
+        if (in == null || q.isBlank()) {
+            findResults.getItems().clear();
+            if (in != null) findInfo.setText("Names containing what you type, anywhere in " + in.root() + ".");
+            return;
+        }
+        findInfo.setText("Searching…");
+        Ui.background(() -> in.findByName(q, () -> run != findRun), found -> {
+            if (run != findRun) return;
+            findResults.getItems().setAll(found.entries());
+            int n = found.entries().size();
+            findInfo.setText((n == 0 ? "Nothing named like that" : n == 1 ? "1 match" : n + " matches")
+                    + (found.cut() ? " (stopped early: a very big folder; type more of the name)" : "")
+                    + ". Enter opens, Esc goes back to the tree.");
+        });
+    }
+
+    /** Opens the chosen file (or shows the chosen folder) in the tree, and closes the search. */
+    private void openFound() {
+        FolderTree.Entry e = findResults.getSelectionModel().getSelectedItem();
+        FolderTree in = findIn;
+        if (e == null || in == null) return;
+        closeFinder();
+        Item item = new Item(in, e.path(), e.name(), e.folder());
+        select(in, item.absolute());
+        if (!e.folder()) openFile(item);
     }
 
     private Item selectedItem() {
@@ -705,17 +840,30 @@ public final class FoldersView {
 
     // ---------------------------------------------------------------- worktrees
 
+    /** Runs {@code r} on the JavaFX thread unless an earlier one is still waiting there. */
+    private static void onFx(java.util.concurrent.atomic.AtomicBoolean queued, Runnable r) {
+        if (!queued.compareAndSet(false, true)) return;
+        Platform.runLater(() -> {
+            queued.set(false);
+            r.run();
+        });
+    }
+
     /** Re-reads the worktrees of each listed folder off the UI thread; the tree redraws when they changed. */
     private void scanWorktrees() {
-        if (!showing) return;
+        if (!showing || !scanRunning.compareAndSet(false, true)) return; // one scan at a time
         List<Path> roots = trees.stream().map(FolderTree::root).toList();
         Thread t = new Thread(() -> {
-            boolean changed = false;
-            for (Path r : roots) {
-                List<Git.Worktree> now = java.nio.file.Files.isDirectory(r) ? Git.worktrees(r) : List.of();
-                if (!now.equals(worktrees.put(r, now))) changed = true;
+            try {
+                boolean changed = false;
+                for (Path r : roots) {
+                    List<Git.Worktree> now = java.nio.file.Files.isDirectory(r) ? Git.worktrees(r) : List.of();
+                    if (!now.equals(worktrees.put(r, now))) changed = true;
+                }
+                if (changed) Platform.runLater(tree::refresh);
+            } finally {
+                scanRunning.set(false);
             }
-            if (changed) Platform.runLater(tree::refresh);
         }, "juno-worktrees");
         t.setDaemon(true);
         t.start();

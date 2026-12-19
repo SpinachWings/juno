@@ -107,7 +107,7 @@ public interface Provider {
     record LaunchSpec(String executable, Path workingDir, List<Path> addDirs, String model, String effort,
                       Path permissionsFile, Path systemPromptFile,
                       Path mcpConfigFile, boolean strictMcp, Path pluginDir, String resumeSession, String agentId,
-                      Map<String, String> gitEnvironment, boolean chrome) {}
+                      Map<String, String> gitEnvironment, boolean chrome, String permissionMode) {}
 
     /** Result of a version check; {@code message} is ready to show. */
     record VersionCheck(boolean ok, String version, String message) {}

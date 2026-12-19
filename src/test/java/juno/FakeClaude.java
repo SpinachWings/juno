@@ -28,6 +28,10 @@ public final class FakeClaude {
     private static final Pattern CALL = Pattern.compile("^CALL (\\w+) (\\{.*})\\s*$");
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 3 && args[3].equals("REFUSE_AUTO")) {
+            System.err.println("Error: auto permission mode is not available for this account");
+            System.exit(1);
+        }
         JsonNode server = Json.MAPPER.readTree(Files.readString(Path.of(args[0]))).path("mcpServers").path("juno");
         String url = server.path("url").asText();
         String auth = server.path("headers").path("Authorization").asText();
@@ -54,6 +58,14 @@ public final class FakeClaude {
                 Matcher c = CALL.matcher(l.strip());
                 if (c.matches()) results.add(c.group(1) + ": " + call(http, url, auth, c.group(1), c.group(2)));
                 if (l.strip().equals("SLOW")) slow = true;
+                if (l.strip().startsWith("TIMEOUT ")) {
+                    // Claude Code giving up on a call to Juno's server: the tool's result comes back as an error.
+                    String id = l.strip().substring(8);
+                    out("{\"type\":\"assistant\",\"message\":{\"id\":\"t" + id + "\",\"model\":\"fake\",\"content\":[{\"type\":\"tool_use\",\"id\":\""
+                            + id + "\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]},\"parent_tool_use_id\":null}");
+                    out("{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\""
+                            + id + "\",\"is_error\":true,\"content\":\"<tool_use_error>Error calling tool (Bash): The operation timed out.</tool_use_error>\"}]},\"parent_tool_use_id\":null}");
+                }
             }
             if (slow) Thread.sleep(2000);
             String reply = results.isEmpty() ? "ok" : String.join("\n", results);

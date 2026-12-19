@@ -47,10 +47,48 @@ class CommsTest {
     }
 
     @Test
+    void addPrTakesForksAndSshAliasesOfItsRepositories() throws Exception {
+        Path a = java.nio.file.Files.createDirectories(dir.resolve("alias"));
+        juno.git.Git.run(a, "init", "-q");
+        juno.git.Git.run(a, "remote", "add", "origin", "git@work-gitlab:group/app.git");
+        assertTrue(AgentRuntime.repositoryOf(a, "https://gitlab.example.com/group/app/-/merge_requests/4", ""));
+        assertFalse(AgentRuntime.repositoryOf(a, "https://gitlab.example.com/group/web/-/merge_requests/4", ""));
+        Path f = java.nio.file.Files.createDirectories(dir.resolve("fork"));
+        juno.git.Git.run(f, "init", "-q");
+        juno.git.Git.run(f, "remote", "add", "origin", "https://github.com/me/api.git");
+        juno.git.Git.run(f, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "x");
+        juno.git.Git.run(f, "branch", "fix-login");
+        String upstream = "https://github.com/acme/api/pull/7";
+        assertTrue(AgentRuntime.repositoryOf(f, upstream, "fix-login"), "a fork with the PR's branch");
+        assertFalse(AgentRuntime.repositoryOf(f, upstream, "other"), "a fork without it");
+        assertFalse(AgentRuntime.repositoryOf(f, "https://github.com/acme/web/pull/7", "fix-login"), "another repository");
+    }
+
+    @Test
+    void autoModeErrorsAreToldApart() {
+        assertTrue(AgentRuntime.refusesAuto("Error: --permission-mode auto is not available with this model"));
+        assertFalse(AgentRuntime.refusesAuto("Error: No conversation found with session ID x"));
+    }
+
+    @Test
+    void agentsReadTheirSkillCopiesButNotTheirTokens() throws Exception {
+        try (TestRuntime t = new TestRuntime(dir)) {
+            Agent bob = t.agent("bob");
+            java.nio.file.Path run = t.home.agentRunDir(bob.id);
+            List<String> rules = t.rt.ownFileRules(bob);
+            java.util.function.Function<java.nio.file.Path, Boolean> reads = p -> juno.comms.PermissionRules.allows(rules,
+                    "Read", juno.store.Json.MAPPER.createObjectNode().put("file_path", p.toString()), run);
+            assertTrue(reads.apply(run.resolve("plugins-123").resolve("superpowers").resolve("SKILL.md")));
+            assertFalse(reads.apply(run.resolve("mcp.json")));
+            assertFalse(reads.apply(run.resolve("git-credential.sh")));
+        }
+    }
+
+    @Test
     void toolsDependOnWhoCalls() throws Exception {
         try (TestRuntime t = new TestRuntime(dir)) {
             Agent bob = t.agent("bob");
-            assertEquals(List.of("list_agents", "send_message", "report", "request_permission"), t.tools(bob));
+            assertEquals(List.of("list_agents", "send_message", "report", "add_pr", "request_permission"), t.tools(bob));
             assertEquals(List.of("list_agents", "send_message", "assign_task", "request_report", "set_link",
                     "request_permission"), t.tools(t.rt.juno()));
             String refused = text(t.call(bob, "assign_task", "{\"to\":\"bob\",\"task\":\"x\"}"));
